@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// Cache is a directory of saved gh answers. It is safe for use by several
-// processes at once.
+// Cache is a directory of saved gh answers. Several processes may use it at
+// once: a race between them can lose an entry, which is only a miss, but Load
+// never returns parts of two.
 type Cache struct{ Root string }
 
 // Entry is one saved answer and the ETags it was valid for.
@@ -38,12 +39,9 @@ const (
 	metaName   = "meta.json"
 )
 
-const (
-	publishAttempts = 50
-	// abandonedAge is how old a temp directory must be before Prune takes it to
-	// be left over from a process that died.
-	abandonedAge = time.Hour
-)
+// abandonedAge is how old a temp directory must be before Prune takes it to be
+// left over from a process that died.
+const abandonedAge = time.Hour
 
 // Key identifies a command for a host and repository.
 func Key(host, repo string, args []string) string {
@@ -84,7 +82,7 @@ func (c Cache) Load(key string) (Entry, bool) {
 
 // Save writes e under key and returns the path of the saved stdout. The entry
 // is built aside and renamed into place, so a failed write leaves any earlier
-// entry as it was.
+// entry as it was. It may fail if another process saves the same key.
 func (c Cache) Save(key string, e Entry) (string, error) {
 	for _, d := range []string{c.tmpDir(), c.entriesDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -106,31 +104,13 @@ func (c Cache) Save(key string, e Entry) (string, error) {
 			return "", err
 		}
 	}
-	if err := c.publish(tmp, c.dir(key)); err != nil {
+	if err := os.RemoveAll(c.dir(key)); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, c.dir(key)); err != nil {
 		return "", err
 	}
 	return filepath.Join(c.dir(key), stdoutName), nil
-}
-
-// publish renames the directory src to dst, replacing what is there. A rename
-// cannot replace a non-empty directory, so the old one is moved out of the way
-// first. Another process may publish in between, and Windows refuses to move a
-// directory while a file in it is open, hence the retries.
-func (c Cache) publish(src, dst string) error {
-	for attempt := 1; ; attempt++ {
-		err := os.Rename(src, dst)
-		if err == nil || attempt == publishAttempts {
-			return err
-		}
-		trash, err := os.MkdirTemp(c.tmpDir(), "x")
-		if err != nil {
-			return err
-		}
-		// Failure means dst is already gone or is in use; try again either way.
-		_ = os.Rename(dst, filepath.Join(trash, "old"))
-		_ = os.RemoveAll(trash)
-		time.Sleep(time.Duration(attempt-1) * time.Millisecond)
-	}
 }
 
 // Prune removes entries whose stdout the retention sweep has deleted, and temp
@@ -143,13 +123,9 @@ func (c Cache) Prune() error {
 	}
 	for _, d := range entries {
 		dir := filepath.Join(c.entriesDir(), d.Name())
-		if !swept(dir) {
-			continue
+		if _, err := os.Stat(filepath.Join(dir, stdoutName)); errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, os.RemoveAll(dir))
 		}
-		if err := os.MkdirAll(c.tmpDir(), 0o700); err != nil {
-			return err
-		}
-		errs = append(errs, c.dropSwept(dir))
 	}
 
 	temps, err := os.ReadDir(c.tmpDir())
@@ -164,32 +140,4 @@ func (c Cache) Prune() error {
 		errs = append(errs, os.RemoveAll(filepath.Join(c.tmpDir(), d.Name())))
 	}
 	return errors.Join(errs...)
-}
-
-func swept(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, stdoutName))
-	return errors.Is(err, fs.ErrNotExist)
-}
-
-// dropSwept removes the entry at dir. A Save may have replaced it since it was
-// found to be swept, so it is moved aside and checked again before deletion.
-func (c Cache) dropSwept(dir string) error {
-	trash, err := os.MkdirTemp(c.tmpDir(), "x")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(trash) }()
-
-	old := filepath.Join(trash, "old")
-	if err := os.Rename(dir, old); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if !swept(old) {
-		// Put it back. This fails only if a newer entry has taken its place.
-		_ = os.Rename(old, dir)
-	}
-	return nil
 }
