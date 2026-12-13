@@ -60,6 +60,9 @@ var (
 	// placeholderRE matches the parts of an API path that gh fills in from the
 	// current directory, in both the {owner} and :owner forms.
 	placeholderRE = regexp.MustCompile(`\{|:(owner|repo|branch)\b`)
+	// volatileRE matches the jq and template functions whose output depends on
+	// the clock or the environment, so a saved copy of it goes stale.
+	volatileRE = regexp.MustCompile(`\$ENV\b|\b(now|env|localtime|strflocaltime|timeago)\b`)
 )
 
 // ValidRepo reports whether s is a plain "owner/name".
@@ -133,6 +136,12 @@ func parseFlags(args []string, spec flagSpec) (map[string]string, []string, bool
 	return flags, pos, true
 }
 
+// stableOutput reports whether the --jq and --template expressions, if any,
+// give the same output whenever the data is the same.
+func stableOutput(flags map[string]string) bool {
+	return !volatileRE.MatchString(flags["--jq"]) && !volatileRE.MatchString(flags["--template"])
+}
+
 func repoFlag(flags map[string]string) (string, bool) {
 	r, ok := flags["--repo"]
 	if ok && !ValidRepo(r) {
@@ -146,7 +155,7 @@ func classifyIssue(args []string) (Command, bool) {
 		"-R": true, "--repo": true, "-c": false, "--comments": false,
 		"--json": true, "-q": true, "--jq": true, "-t": true, "--template": true,
 	})
-	if !ok || len(pos) != 1 || !numberRE.MatchString(pos[0]) {
+	if !ok || len(pos) != 1 || !numberRE.MatchString(pos[0]) || !stableOutput(flags) {
 		return Command{}, false
 	}
 	repo, ok := repoFlag(flags)
@@ -185,14 +194,20 @@ func classifyAPI(args []string) (Command, bool) {
 	flags, pos, ok := parseFlags(args, flagSpec{
 		"-X": true, "--method": true, "-q": true, "--jq": true, "-t": true, "--template": true,
 	})
-	if !ok || len(pos) != 1 {
+	if !ok || len(pos) != 1 || !stableOutput(flags) {
 		return Command{}, false
 	}
 	if m, has := flags["--method"]; has && !strings.EqualFold(m, "GET") {
 		return Command{}, false
 	}
 	path := strings.TrimPrefix(pos[0], "/")
-	if path == "graphql" || placeholderRE.MatchString(path) || strings.Contains(path, "://") {
+	route, _, _ := strings.Cut(path, "?")
+	route = strings.Trim(route, "/")
+	// A path starting with "-" would be read as a flag by the revalidating call.
+	if route == "" || strings.HasPrefix(strings.TrimLeft(path, "/"), "-") {
+		return Command{}, false
+	}
+	if strings.EqualFold(route, "graphql") || placeholderRE.MatchString(path) || strings.Contains(path, "://") {
 		return Command{}, false
 	}
 	return Command{Kind: API, Arg: path}, true

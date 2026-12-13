@@ -57,6 +57,36 @@ func TestClassify(t *testing.T) {
 		// gh also expands the colon form of its placeholders.
 		{"api repos/:owner/:repo/issues", false, nil},
 		{"api repos/o/r/branches/:branch", false, nil},
+		// Expressions whose output depends on the clock or environment.
+		{"api repos/o/r --jq now", false, nil},
+		{"api repos/o/r -q env.HOME", false, nil},
+		{"api repos/o/r --jq=$ENV.HOME", false, nil},
+		{"api repos/o/r --jq .t|localtime", false, nil},
+		{"api repos/o/r -q .t|strflocaltime(\"%H\")", false, nil},
+		{"api repos/o/r -t {{timeago(.pushed_at)}}", false, nil},
+		{"api repos/o/r --template={{timeago(.pushed_at)}}", false, nil},
+		{"issue view 44 --json createdAt -q now", false, nil},
+		{"issue view 44 --json createdAt --jq env.X", false, nil},
+		{"issue view 44 --json createdAt -t {{timeago(.createdAt)}}", false, nil},
+		// Only whole words count.
+		{"api repos/o/r --jq .environment,.known,.nowhere", true, []Check{{Path: "repos/o/r"}}},
+		{"api repos/o/r -t {{.environment}}", true, []Check{{Path: "repos/o/r"}}},
+		{"issue view 44 --json title -q .known", true, []Check{{Path: "repos/o/r/issues/44"}}},
+		// Paths that are empty or would be read as a flag.
+		{"api /", false, nil},
+		{"api //", false, nil},
+		{"api /-XPOST", false, nil},
+		{"api //-XPOST", false, nil},
+		// graphql, however it is spelled.
+		{"api /graphql", false, nil},
+		{"api //graphql", false, nil},
+		{"api graphql/", false, nil},
+		{"api /graphql/?query=x", false, nil},
+		{"api graphql?query=x", false, nil},
+		{"issue view 44 -c", true, []Check{
+			{Path: "repos/o/r/issues/44"},
+			{Path: "repos/o/r/issues/44/comments?per_page=100", SinglePage: true},
+		}},
 	}
 	for _, c := range cases {
 		cmd, ok := Classify(strings.Fields(c.args))
@@ -69,6 +99,14 @@ func TestClassify(t *testing.T) {
 		}
 		if got := cmd.Checks("o/r"); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("Classify(%q).Checks = %+v, want %+v", c.args, got, c.want)
+		}
+	}
+}
+
+func TestClassifyEmptyAPIPath(t *testing.T) {
+	for _, path := range []string{"", "/"} {
+		if _, ok := Classify([]string{"api", path}); ok {
+			t.Errorf("Classify(api %q) ok = true, want false", path)
 		}
 	}
 }
