@@ -1,0 +1,91 @@
+package ghcache
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestClassify(t *testing.T) {
+	cases := []struct {
+		args string
+		ok   bool
+		want []Check // checks for repo o/r
+	}{
+		{"issue view 44", true, []Check{{Path: "repos/o/r/issues/44"}}},
+		{"issue view -R o/r 44 --comments", true, []Check{
+			{Path: "repos/o/r/issues/44"},
+			{Path: "repos/o/r/issues/44/comments?per_page=100", SinglePage: true},
+		}},
+		{"issue view 44 --json title,comments -q .title", true, []Check{
+			{Path: "repos/o/r/issues/44"},
+			{Path: "repos/o/r/issues/44/comments?per_page=100", SinglePage: true},
+		}},
+		{"issue view 44 --json=title,body", true, []Check{{Path: "repos/o/r/issues/44"}}},
+		{"issue view 44 --json projectItems", false, nil},
+		{"issue view 44 --web", false, nil},
+		{"issue view https://github.com/o/r/issues/44", false, nil},
+		{"issue view 44 -R ghe.example.com/o/r", false, nil},
+		{"issue list", false, nil},
+		{"issue edit 44 --add-assignee @me", false, nil},
+		{"api repos/o/r/issues?state=open", true, []Check{{Path: "repos/o/r/issues?state=open"}}},
+		{"api /repos/o/r/issues --jq .[].number", true, []Check{{Path: "repos/o/r/issues"}}},
+		{"api -X GET repos/o/r", true, []Check{{Path: "repos/o/r"}}},
+		{"api -X POST repos/o/r/issues", false, nil},
+		{"api repos/o/r/issues -f title=x", false, nil},
+		{"api repos/o/r/issues -ftitle=x", false, nil},
+		{"api repos/o/r/issues --paginate", false, nil},
+		{"api repos/o/r/issues -i", false, nil},
+		{"api repos/{owner}/{repo}/issues", false, nil},
+		{"api graphql", false, nil},
+		{"run view 7 --log", true, []Check{{Path: "repos/o/r/actions/runs/7"}}},
+		{"run view --log-failed 7", true, []Check{{Path: "repos/o/r/actions/runs/7"}}},
+		{"run view 7", false, nil},
+		{"run view 7 --log --job 3", false, nil},
+		{"run view abc --log", false, nil},
+
+		// Short and long spellings are one flag: the last value wins, as in gh.
+		{"api -X GET --method POST repos/o/r/issues", false, nil},
+		{"api --method=GET -X DELETE repos/o/r", false, nil},
+		{"api -X POST --method get repos/o/r", true, []Check{{Path: "repos/o/r"}}},
+		// gh appends repeated --json flags, so every one counts.
+		{"issue view 44 --json comments --json title", true, []Check{
+			{Path: "repos/o/r/issues/44"},
+			{Path: "repos/o/r/issues/44/comments?per_page=100", SinglePage: true},
+		}},
+		{"issue view 44 --json projectItems --json title", false, nil},
+		// gh also expands the colon form of its placeholders.
+		{"api repos/:owner/:repo/issues", false, nil},
+		{"api repos/o/r/branches/:branch", false, nil},
+	}
+	for _, c := range cases {
+		cmd, ok := Classify(strings.Fields(c.args))
+		if ok != c.ok {
+			t.Errorf("Classify(%q) ok = %v, want %v", c.args, ok, c.ok)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if got := cmd.Checks("o/r"); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Classify(%q).Checks = %+v, want %+v", c.args, got, c.want)
+		}
+	}
+}
+
+func TestClassifyRepo(t *testing.T) {
+	cases := []struct {
+		args, want string
+	}{
+		{"issue view 44", ""},
+		{"issue view 44 -R a/b", "a/b"},
+		{"issue view 44 -R a/b --repo c/d", "c/d"},
+		{"run view 7 --log --repo=a/b -R c/d", "c/d"},
+	}
+	for _, c := range cases {
+		cmd, ok := Classify(strings.Fields(c.args))
+		if !ok || cmd.Repo != c.want {
+			t.Errorf("Classify(%q) = %q, %v; want repo %q", c.args, cmd.Repo, ok, c.want)
+		}
+	}
+}
