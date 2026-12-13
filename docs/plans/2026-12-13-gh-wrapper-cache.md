@@ -965,6 +965,11 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 	etags := map[string]string{}
 	for _, c := range cmd.Checks(repo) {
 		old := saved.ETags[c.Path]
+		if c.SinglePage && !hit {
+			// A 304 carries no Link header. If anything earlier changed, force
+			// a 200 so that a newly added next page is visible.
+			old = ""
+		}
 		res, err := checkETag(ctx, d.capture, c.Path, old)
 		if err != nil || (c.SinglePage && res.hasNext) {
 			return d.passthrough(ctx, args)
@@ -1002,6 +1007,8 @@ func emit(d ghDeps, stdout, stderr []byte, code int) int {
 	return code
 }
 ```
+
+Also add a test: save an `issue view N --comments` answer, then have the issue path return a new ETag while the comments path would answer 304 to the old one and reports `rel="next"` on a 200. The command must pass through.
 
 **Step 4: Wire it up.** Delete `cilogs_cmd.go` and its test. In `main.go`:
 
@@ -1187,6 +1194,8 @@ func TestRunTicker_SweepsGHCache(t *testing.T) {
 ```
 
 **Step 2:** Run `make test`. Expected: FAIL, `unknown field GHCacheDir`.
+
+Also in `sweep.go`, `gh-cache` entries can be replaced while the sweep walks them. In the `WalkDir` callback, return `nil` when `d.Info()` fails with `fs.ErrNotExist`.
 
 **Step 3: Implement.** Add `GHCacheDir string` to `TickerConfig`. Replace the `sweep` closure with:
 
