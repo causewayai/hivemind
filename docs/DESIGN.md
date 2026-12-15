@@ -115,3 +115,18 @@ The next issue hit on the same real-tag-push test (after the `zip` fix above): `
 **`PreToolUse` transparent rewrite is real.** An earlier read of a stale public docs page suggested Claude Code's `PreToolUse` hook could only allow/deny, not rewrite a command. Checking `../rtk/src/hooks/hook_cmd.rs` disproved that: it ships `hookSpecificOutput.updatedInput` in production with tests. `hivemind hook claude` copies that contract — it reads the PreToolUse payload on stdin and, when `tool_input.command` is a bare `gh run view … --log[-failed] …` (leading command, no shell metacharacters), emits an `updatedInput` response rewriting it to `hivemind ci-logs run view …`; anything else produces no output and exit 0. The matcher deliberately under-matches — a missed rewrite costs a redundant live fetch, a wrong rewrite breaks a command — so compound commands, redirects, substitutions, and non-leading `gh` are all left alone. `hivemind hook install` merges the hook entry into `~/.claude/settings.json` idempotently; other harnesses get a copy-paste rules snippet (`docs/ci-log-cache-rules.md`).
 
 **Retention is a soft cap enforced by an in-process hourly ticker.** `hivemindd` now runs its first scheduled behavior: a goroutine owned by `serve()`'s context that sweeps the CI-log cache on startup and every hour, deleting `*.log` files past `HIVEMIND_CI_LOG_MAX_AGE` (default 720h) and then, if the remainder still exceeds `HIVEMIND_CI_LOG_MAX_SIZE` (default 500 MiB), the oldest until it doesn't — and deleting each doomed file's backing memory entries (found via their `log_path:` tag) so an entry never outlives its log. Non-positive limits disable their pass rather than purging everything. `HIVEMIND_CI_LOG_CLEANUP=off` disables the ticker (tests use this). Because `go-sqlite3` runs with foreign-key enforcement off, `DeleteMemory` deletes `memory_tags` rows explicitly rather than relying on the schema's `ON DELETE CASCADE`.
+
+---
+
+## `hivemind gh` — a revalidating cache
+
+`hivemind gh` (design: `docs/plans/2026-12-13-gh-wrapper-cache-design.md`) replaces the `ci-logs` front end described above; `ci-logs` is now an alias, and the hook rewrites to `hivemind gh`.
+
+**Answers are revalidated, not expired.** An issue can change at any moment, so no lifetime is both useful and safe. A saved answer is used only when GitHub answers 304 to a conditional request for every REST path the command depends on. ETags are read before the real command runs, so a change in between causes a refetch next time. A 304 does not count against the rate limit, but each call still needs the network, and a miss costs the check plus the command.
+
+**Output is replayed, not summarised.** The agent must not be able to tell a hit from a direct call, so hivemind stores `gh`'s stdout and stderr bytes and writes them back. It does not render issues itself. Anything that would make a replay wrong (terminal formatting, debug logs, clock-dependent `jq`) passes through, and the key includes the `gh` binary and, on github.com, the account.
+
+**The run summary memory entry is insert-if-absent.** Run records use the `external_id` upsert described above, so a re-run, although its log is refetched, does not update the run summary. This qualifies the earlier premise that logs of a finished run are immutable. A failed job in a re-run has a new job id and so gets its own entry.
+
+**The daemon only checks.** `hivemindd` answers `/gh/check` to reuse connections to GitHub; commands still run through `gh`. See the design's addendum for the token and signing rules.
+

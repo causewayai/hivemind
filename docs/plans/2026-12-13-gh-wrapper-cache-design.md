@@ -33,12 +33,13 @@ the saved output is returned. Otherwise the real command runs.
 
 | Command | Paths checked |
 |---|---|
-| `issue view N` | `repos/{o}/{r}/issues/N` |
-| `issue view N --comments` | the above and `.../issues/N/comments?per_page=100` |
+| `issue view N` | `repos/{o}/{r}/issues/N`, `.../dependencies/blocked_by`, `.../dependencies/blocking`, `.../sub_issues` |
+| `issue view N --comments` | `repos/{o}/{r}/issues/N` and `.../issues/N/comments?per_page=100` |
 | `api <path>` (plain GET) | `<path>` |
 | `run view ID --log`, `--log-failed` | `repos/{o}/{r}/actions/runs/ID` |
 
-`--json` requests for `comments` also check the comments path.
+`--json` requests for `comments` also check the comments path. Other `--json`
+requests check only the issue.
 
 The ETags are read before the real command runs, so a change made in between
 causes a refetch next time rather than being missed.
@@ -53,7 +54,7 @@ limit did not move.
 - `gh api` with `-X` other than `GET`, `-f`, `-F`, `--input`, `--paginate`
   or `graphql`.
 - `--web`, or stdout is a terminal (`gh` formats differently there).
-- An issue with more than 100 comments.
+- An issue with more than 100 comments, sub-issues or dependencies.
 - The freshness check fails (offline, auth, unexpected status).
 
 ## Storage
@@ -65,6 +66,15 @@ because the content may come from private repositories.
 
 This needs no daemon. The existing hourly sweep extends to this directory with
 the same age and size limits.
+
+## Refinements made while building
+
+1. `--json` is cached only for fields the REST issue and comments reflect.
+2. Without `-R` or `GH_REPO`, the repository comes from `gh repo view`,
+   remembered until the git remote configuration changes.
+3. Saved stdout is named `stdout.log`, so the existing retention sweep handles
+   age, size and linked memory entries. The size limit applies to `gh-cache`
+   separately from `ci-logs`.
 
 ## CI log fixes
 
