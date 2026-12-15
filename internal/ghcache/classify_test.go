@@ -6,13 +6,23 @@ import (
 	"testing"
 )
 
+// plainChecks are those of `issue view 44` with neither --json nor --comments.
+var plainChecks = []Check{
+	{Path: "repos/o/r/issues/44"},
+	{Path: "repos/o/r/issues/44/dependencies/blocked_by?per_page=100", SinglePage: true},
+	{Path: "repos/o/r/issues/44/dependencies/blocking?per_page=100", SinglePage: true},
+	{Path: "repos/o/r/issues/44/sub_issues?per_page=100", SinglePage: true},
+}
+
 func TestClassify(t *testing.T) {
 	cases := []struct {
 		args string
 		ok   bool
 		want []Check // checks for repo o/r
 	}{
-		{"issue view 44", true, []Check{{Path: "repos/o/r/issues/44"}}},
+		// Plain piped view also prints sub-issues and dependencies.
+		{"issue view 44", true, plainChecks},
+		{"issue view 44 -R o/r", true, plainChecks},
 		{"issue view -R o/r 44 --comments", true, []Check{
 			{Path: "repos/o/r/issues/44"},
 			{Path: "repos/o/r/issues/44/comments?per_page=100", SinglePage: true},

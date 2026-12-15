@@ -24,6 +24,9 @@ type Command struct {
 	Arg      string // issue number, run id, or API path
 	Repo     string // from -R/--repo; "" if not given
 	Comments bool
+	// Plain is an issue view with neither --comments nor --json. Its piped
+	// output also lists sub-issues and dependencies.
+	Plain bool
 }
 
 // Check is one REST path whose ETag shows whether a saved answer is current.
@@ -49,6 +52,12 @@ func (c Command) Checks(repo string) []Check {
 		out := []Check{{Path: base}}
 		if c.Comments {
 			out = append(out, Check{Path: base + "/comments?per_page=100", SinglePage: true})
+		}
+		// The parent needs no check of its own: the issue carries its URL.
+		if c.Plain {
+			for _, list := range []string{"/dependencies/blocked_by", "/dependencies/blocking", "/sub_issues"} {
+				out = append(out, Check{Path: base + list + "?per_page=100", SinglePage: true})
+			}
 		}
 		return out
 	}
@@ -163,7 +172,8 @@ func classifyIssue(args []string) (Command, bool) {
 		return Command{}, false
 	}
 	_, comments := flags["--comments"]
-	if fields, has := flags["--json"]; has {
+	fields, hasJSON := flags["--json"]
+	if hasJSON {
 		for _, f := range strings.Split(fields, ",") {
 			if !restFields[f] {
 				return Command{}, false
@@ -171,7 +181,7 @@ func classifyIssue(args []string) (Command, bool) {
 			comments = comments || f == "comments"
 		}
 	}
-	return Command{Kind: IssueView, Arg: pos[0], Repo: repo, Comments: comments}, true
+	return Command{Kind: IssueView, Arg: pos[0], Repo: repo, Comments: comments, Plain: !comments && !hasJSON}, true
 }
 
 func classifyRun(args []string) (Command, bool) {

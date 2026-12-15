@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ type fakeGH struct {
 	offline      bool
 	repoURL      string // answer to gh repo view
 	real, passed int
+	binary       string // identity of the gh binary
 	views        int
 	checked      []string
 	recorded     []string
@@ -26,9 +28,10 @@ type fakeGH struct {
 // isolateGH clears the environment that changes what hivemind gh does.
 func isolateGH(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"GH_HOST", "GH_REPO", "GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE", "HIVEMIND_DEBUG"} {
+	for _, k := range []string{"GH_HOST", "GH_REPO", "GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE", "HIVEMIND_DEBUG", "GH_TELEMETRY"} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 }
 
 func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
@@ -36,7 +39,8 @@ func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
 	isolateGH(t)
 	return ghDeps{
 		stdout: stdout, stderr: stderr,
-		cache: ghcache.Cache{Root: t.TempDir()},
+		cache:  ghcache.Cache{Root: t.TempDir()},
+		binary: func() (string, error) { return f.binary, nil },
 		capture: func(_ context.Context, args ...string) (ghResult, error) {
 			if len(args) > 2 && args[0] == "api" && args[1] == "-i" {
 				f.checked = append(f.checked, args[2])
@@ -120,6 +124,13 @@ func TestGH_Passthrough(t *testing.T) {
 		// Debug logs on stderr describe one run and must not be replayed.
 		{"GH_DEBUG", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GH_DEBUG", "api") }},
 		{"DEBUG", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("DEBUG", "1") }},
+		{"GH_TELEMETRY=log", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GH_TELEMETRY", "LOG") }},
+		{"telemetry: log in gh config", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) {
+			writeGHConfig(t, "version: \"1\"\ntelemetry: log\n")
+		}},
+		{"gh cannot be identified", "issue view 1 -R o/r", func(_ *testing.T, d *ghDeps, _ *fakeGH) {
+			d.binary = func() (string, error) { return "", exec.ErrNotFound }
+		}},
 		{"gh cannot be captured", "issue view 1 -R o/r", func(_ *testing.T, d *ghDeps, _ *fakeGH) {
 			check := d.capture
 			d.capture = func(ctx context.Context, args ...string) (ghResult, error) {
@@ -247,5 +258,83 @@ func TestGH_RepoOnAnotherHostPassesThrough(t *testing.T) {
 	runGHWith(context.Background(), d, strings.Fields("issue view 44"))
 	if f.passed != 1 || f.real != 1 {
 		t.Fatalf("with GH_HOST: passed=%d real=%d", f.passed, f.real)
+	}
+}
+
+func writeGHConfig(t *testing.T, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(os.Getenv("GH_CONFIG_DIR"), "config.yml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// GH_TELEMETRY takes precedence over the config file, as in gh.
+func TestGH_TelemetryOffIsCached(t *testing.T) {
+	for name, c := range map[string]struct{ env, config string }{
+		"env overrides config": {"false", "telemetry: log\n"},
+		"enabled in config":    {"", "telemetry: enabled\n"},
+	} {
+		f := &fakeGH{etag: `"1"`, out: "x"}
+		var out, errOut bytes.Buffer
+		d := f.deps(t, &out, &errOut)
+		t.Setenv("GH_TELEMETRY", c.env)
+		writeGHConfig(t, c.config)
+		runGHWith(context.Background(), d, strings.Fields("issue view 1 -R o/r"))
+		if f.passed != 0 || f.real != 1 {
+			t.Errorf("%s: passed=%d real=%d", name, f.passed, f.real)
+		}
+	}
+}
+
+func TestGH_AnotherGHBinaryRefetches(t *testing.T) {
+	f := &fakeGH{etag: `"1"`, out: "old format\n", binary: "gh-1"}
+	var out, errOut bytes.Buffer
+	d := f.deps(t, &out, &errOut)
+	args := strings.Fields("issue view 44 -R o/r")
+	runGHWith(context.Background(), d, args)
+
+	f.binary, f.out = "gh-2", "new format\n"
+	out.Reset()
+	runGHWith(context.Background(), d, args)
+	if out.String() != "new format\n" || f.real != 2 {
+		t.Fatalf("after upgrade: %q real=%d", out.String(), f.real)
+	}
+}
+
+func git(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// gh sees remote URLs after url.*.insteadOf rewriting, and follows
+// gh repo set-default, so a change to either must resolve the repository again.
+func TestGH_RepoMemoFollowsEffectiveRemotes(t *testing.T) {
+	gitRepoWithRemote(t, "work:r.git")
+	git(t, "config", "url.https://github.com/o/.insteadOf", "work:")
+	f := &fakeGH{etag: `"1"`, out: "x\n", repoURL: "https://github.com/o/r"}
+	var out, errOut bytes.Buffer
+	d := f.deps(t, &out, &errOut)
+	view := func() {
+		f.checked = nil
+		runGHWith(context.Background(), d, strings.Fields("issue view 44 --json title"))
+	}
+	view()
+
+	git(t, "config", "--unset", "url.https://github.com/o/.insteadOf")
+	git(t, "config", "url.https://github.com/p/.insteadOf", "work:")
+	f.repoURL = "https://github.com/p/r"
+	view()
+	if f.views != 2 || f.checked[0] != "repos/p/r/issues/44" {
+		t.Fatalf("after insteadOf change: views=%d checked=%v", f.views, f.checked)
+	}
+
+	git(t, "config", "remote.origin.gh-resolved", "q/r")
+	f.repoURL = "https://github.com/q/r"
+	view()
+	view()
+	if f.views != 3 || f.checked[0] != "repos/q/r/issues/44" {
+		t.Fatalf("after set-default: views=%d checked=%v", f.views, f.checked)
 	}
 }

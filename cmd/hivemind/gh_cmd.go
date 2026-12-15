@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +23,7 @@ type ghDeps struct {
 	stdout, stderr io.Writer
 	tty            bool // gh formats differently on a terminal
 	cache          ghcache.Cache
+	binary         func() (string, error) // identifies the gh that will run
 	capture        ghCapture
 	passthrough    func(ctx context.Context, args []string) int
 	record         func(ctx context.Context, repo, runID string, log []byte, logPath string)
@@ -32,10 +36,55 @@ func runGH(args []string) int {
 		stdout: os.Stdout, stderr: os.Stderr,
 		tty:         tty || os.Getenv("GH_FORCE_TTY") != "" || os.Getenv("CLICOLOR_FORCE") != "",
 		cache:       ghcache.Cache{Root: filepath.Join(runtimeDir(), "gh-cache")},
+		binary:      ghBinaryID,
 		capture:     captureGH,
 		passthrough: passthroughGH,
 		record:      recordRunInMemory,
 	}, args)
+}
+
+// ghBinaryID identifies the gh on PATH by its resolved path, size and mtime.
+// Versions format output differently, so one must not replay another's answer.
+func ghBinaryID() (string, error) {
+	path, err := exec.LookPath("gh")
+	if err != nil {
+		return "", err
+	}
+	if path, err = filepath.EvalSymlinks(path); err != nil {
+		return "", err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %d %d", path, info.Size(), info.ModTime().UnixNano()), nil
+}
+
+var telemetryLogRE = regexp.MustCompile(`(?mi)^telemetry:[ \t]*["']?log\b`)
+
+// loggingTelemetry reports whether gh prints its telemetry to stderr. GH_TELEMETRY
+// takes precedence over the telemetry key of gh's config file.
+func loggingTelemetry() bool {
+	if v := os.Getenv("GH_TELEMETRY"); v != "" {
+		return strings.EqualFold(strings.TrimSpace(v), "log")
+	}
+	b, err := os.ReadFile(filepath.Join(ghConfigDir(), "config.yml"))
+	return err == nil && telemetryLogRE.Match(b)
+}
+
+// ghConfigDir is where gh looks for its configuration.
+func ghConfigDir() string {
+	if v := os.Getenv("GH_CONFIG_DIR"); v != "" {
+		return v
+	}
+	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" {
+		return filepath.Join(v, "gh")
+	}
+	if v := os.Getenv("AppData"); v != "" && runtime.GOOS == "windows" {
+		return filepath.Join(v, "GitHub CLI")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "gh")
 }
 
 // captureGH returns an error only if gh did not start, so that the caller may
@@ -104,11 +153,11 @@ func resolveGHRepo(ctx context.Context, d ghDeps, explicit string) (string, bool
 	if env := os.Getenv("GH_REPO"); env != "" {
 		return env, ghcache.ValidRepo(env)
 	}
-	remotes, err := exec.CommandContext(ctx, "git", "config", "--get-regexp", `^remote\.`).Output()
-	if err != nil {
+	remotes, ok := gitRemotes(ctx)
+	if !ok {
 		return "", false
 	}
-	memo := filepath.Join(d.cache.Root, "repos", ghcache.Key(os.Getenv("GH_HOST"), "", []string{string(remotes)}))
+	memo := filepath.Join(d.cache.Root, "repos", ghcache.Key(os.Getenv("GH_HOST"), "", remotes))
 	// The newline marks a complete write: a cut-off name could be another repo.
 	if b, err := os.ReadFile(memo); err == nil {
 		if repo, complete := strings.CutSuffix(string(b), "\n"); complete && ghcache.ValidRepo(repo) {
@@ -127,6 +176,22 @@ func resolveGHRepo(ctx context.Context, d ghDeps, explicit string) (string, bool
 		_ = os.WriteFile(memo, []byte(repo+"\n"), 0o600)
 	}
 	return repo, true
+}
+
+// gitRemotes returns what decides which repository gh picks here: the remote
+// URLs as git rewrites them (url.*.insteadOf), and any gh repo set-default.
+func gitRemotes(ctx context.Context) ([]string, bool) {
+	urls, err := exec.CommandContext(ctx, "git", "remote", "-v").Output()
+	if err != nil || len(urls) == 0 {
+		return nil, false
+	}
+	resolved, err := exec.CommandContext(ctx, "git", "config", "--get-regexp", `^remote\..*\.gh-resolved$`).Output()
+	// git config exits 1 when nothing matches.
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return nil, false
+	}
+	return []string{string(urls), string(resolved)}, true
 }
 
 // repoOnDefaultHost returns the "owner/name" of a repository URL if it is on
@@ -148,7 +213,11 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 	cmd, ok := ghcache.Classify(args)
 	// Debug logs on stderr describe one run, so they cannot be replayed.
 	debugging := os.Getenv("GH_DEBUG") != "" || os.Getenv("DEBUG") != ""
-	if !ok || d.tty || debugging {
+	if !ok || d.tty || debugging || loggingTelemetry() {
+		return d.passthrough(ctx, args)
+	}
+	binary, err := d.binary()
+	if err != nil {
 		return d.passthrough(ctx, args)
 	}
 	var repo string
@@ -158,7 +227,7 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 		}
 	}
 
-	key := ghcache.Key(os.Getenv("GH_HOST"), repo, args)
+	key := ghcache.Key(os.Getenv("GH_HOST"), repo, append([]string{binary}, args...))
 	saved, hit := d.cache.Load(key)
 
 	// ETags are read before the real command runs, so a change made in between

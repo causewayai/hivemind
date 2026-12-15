@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/causewayai/hivemind/internal/cilog"
 	"github.com/causewayai/hivemind/internal/embedding"
@@ -159,5 +161,65 @@ func TestRecordRunInMemory_IsSilent(t *testing.T) {
 	m, err := s.GetMemoryByExternalID(cilog.Source, cilog.RunExternalID("o/r", "42"), "user")
 	if err != nil || m == nil {
 		t.Errorf("run not recorded: %v, %v", m, err)
+	}
+}
+
+func TestGHBinaryID(t *testing.T) {
+	installFakeGH(t, "exit 0\n")
+	target, err := exec.LookPath("gh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As Homebrew does: a link on PATH into a versioned directory.
+	bin := t.TempDir()
+	link := filepath.Join(bin, "gh")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	id := func() string {
+		t.Helper()
+		got, err := ghBinaryID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := id()
+	if again := id(); again != first {
+		t.Errorf("not stable: %q then %q", first, again)
+	}
+
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(target, later, later); err != nil {
+		t.Fatal(err)
+	}
+	touched := id()
+	if touched == first {
+		t.Error("new mtime, same id")
+	}
+	if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 0\n# longer\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(target, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if id() == touched {
+		t.Error("new size, same id")
+	}
+
+	other := filepath.Join(t.TempDir(), "gh")
+	if err := os.Link(target, other); err != nil {
+		t.Fatal(err)
+	}
+	resized := id()
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	if id() == resized {
+		t.Error("new path, same id")
 	}
 }
