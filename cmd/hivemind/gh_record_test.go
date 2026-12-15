@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -48,12 +49,20 @@ func TestRecordRun_WritesSummaryAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sum, _ := s.GetMemoryByExternalID(cilog.Source, cilog.RunExternalID("causewayai/hivemind", "42"), "user")
-	if sum == nil {
-		t.Error("run-summary entry not written")
-	}
-	fail, _ := s.GetMemoryByExternalID(cilog.Source, cilog.JobExternalID("causewayai/hivemind", "42", "7"), "user")
-	if fail == nil {
-		t.Error("job-failure entry not written")
+	logTag := cilog.LogPathTag(filepath.Join(dir, "stdout.log"))
+	for name, id := range map[string]string{
+		"run-summary": cilog.RunExternalID("causewayai/hivemind", "42"),
+		"job-failure": cilog.JobExternalID("causewayai/hivemind", "42", "7"),
+	} {
+		m, err := s.GetMemoryByExternalID(cilog.Source, id, "user")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if m == nil {
+			t.Fatalf("%s entry not written", name)
+		}
+		if !slices.Contains(m.Tags, logTag) {
+			t.Errorf("%s tags %q lack %q", name, m.Tags, logTag)
+		}
 	}
 }
