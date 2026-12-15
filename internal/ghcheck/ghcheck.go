@@ -77,8 +77,10 @@ func seal(key []byte, parts ...any) string {
 	return hex.EncodeToString(hmacSHA256(key, b))
 }
 
+// sealed reports whether mac is the MAC of parts. An empty one never is, so a
+// failure to marshal does not match.
 func sealed(key []byte, mac string, parts ...any) bool {
-	return hmac.Equal([]byte(mac), []byte(seal(key, parts...)))
+	return mac != "" && hmac.Equal([]byte(mac), []byte(seal(key, parts...)))
 }
 
 // NewRequest is a signed request with a fresh nonce.

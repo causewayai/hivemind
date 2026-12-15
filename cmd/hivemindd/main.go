@@ -109,7 +109,8 @@ func serve(ctx context.Context, cfg *config.Config) error {
 
 	if cfg.CILogCleanupEnabled {
 		go retention.RunTicker(ctx, s, retention.TickerConfig{
-			Dir: cfg.CILogDir, MaxAge: cfg.CILogMaxAge, MaxSize: cfg.CILogMaxSize, Interval: time.Hour,
+			Dir: cfg.CILogDir, GHCacheDir: cfg.GHCacheDir(),
+			MaxAge: cfg.CILogMaxAge, MaxSize: cfg.CILogMaxSize, Interval: time.Hour,
 		})
 	}
 
