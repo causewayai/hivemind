@@ -124,8 +124,8 @@ func TestGH_HitReplaysAndChangeRefetches(t *testing.T) {
 
 func TestGH_NotCached(t *testing.T) {
 	for name, f := range map[string]*fakeGH{
-		"empty output": {etag: `"1"`, out: ""},
-		"failure":      {etag: `"1"`, out: "boom", code: 1},
+		"empty run log": {etag: `"1"`, out: ""},
+		"failure":       {etag: `"1"`, out: "boom", code: 1},
 	} {
 		var out, errOut bytes.Buffer
 		d := f.deps(t, &out, &errOut)
@@ -138,6 +138,39 @@ func TestGH_NotCached(t *testing.T) {
 		if f.real != 2 || len(f.recorded) != 0 {
 			t.Fatalf("%s: real=%d recorded=%v", name, f.real, f.recorded)
 		}
+	}
+}
+
+// An issue with no comments prints nothing for --comments, and that is its
+// answer. Only run logs can be empty now and have content later.
+func TestGH_EmptyAnswerIsCached(t *testing.T) {
+	for _, line := range []string{
+		"issue view 44 --comments -R o/r",
+		"api repos/o/r/issues/44/comments --jq .[].body",
+	} {
+		t.Run(line, func(t *testing.T) {
+			f := &fakeGH{etag: `"1"`, out: ""}
+			var out, errOut bytes.Buffer
+			d := f.deps(t, &out, &errOut)
+			for i := 0; i < 2; i++ {
+				errOut.Reset()
+				if code := runGHWith(context.Background(), d, strings.Fields(line)); code != 0 {
+					t.Fatalf("exit %d", code)
+				}
+				if out.Len() != 0 || errOut.String() != "note\n" {
+					t.Fatalf("call %d: stdout=%q stderr=%q", i, out.String(), errOut.String())
+				}
+			}
+			if f.real != 1 || f.passed != 0 {
+				t.Fatalf("real=%d passed=%d, want 1 and 0", f.real, f.passed)
+			}
+
+			f.etag, f.out = `"2"`, "first comment\n"
+			runGHWith(context.Background(), d, strings.Fields(line))
+			if out.String() != f.out || f.real != 2 {
+				t.Fatalf("after change: %q real=%d", out.String(), f.real)
+			}
+		})
 	}
 }
 

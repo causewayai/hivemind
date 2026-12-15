@@ -76,6 +76,10 @@ the same age and size limits.
    age, size and linked memory entries. The size limit applies to `gh-cache`
    separately from `ci-logs`.
 
+4. An empty answer with exit 0 from `issue view` or `api` is saved like any
+   other: `issue view N --comments` prints nothing for an issue with no
+   comments. Only run logs are excluded (below).
+
 ## CI log fixes
 
 The current `ci-logs` command breaks rules 2 and 3:
@@ -86,7 +90,7 @@ The current `ci-logs` command breaks rules 2 and 3:
   other.
 
 Under this design each variant is its own entry, a hit returns the saved bytes,
-and empty output is not cached. A re-run changes the run resource, which
+and an empty log is not cached. A re-run changes the run resource, which
 forces a refetch. The summary and failure memory entries are still written for
 search. `hivemind ci-logs` stays for existing hooks and rules, but runs only
 `run view <id> --log|--log-failed`: an allow rule for it must not permit writes.

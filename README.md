@@ -197,7 +197,8 @@ Everything else passes through to `gh` uncached, including:
 - more than 100 comments, sub-issues or dependencies
 - a repository that cannot be determined, or a failed freshness check
 
-Failed commands and empty output are never saved.
+Failed commands are never saved, nor are empty run logs, which can have content
+later. An empty answer from `issue view` or `api` is saved like any other.
 
 Answers are saved under `<data dir>/gh-cache` (by default
 `~/.hivemind/gh-cache`), readable only by you since they may come from private

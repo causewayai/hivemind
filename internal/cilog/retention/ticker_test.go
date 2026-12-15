@@ -133,3 +133,31 @@ func TestRunTicker_SizeLimitIsPerCache(t *testing.T) {
 		t.Errorf("gh cache left over its limit: %v", err)
 	}
 }
+
+// An empty answer takes no room under the size limit, and still expires.
+func TestRunTicker_EmptyGHAnswer(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "h.db"), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	c := ghcache.Cache{Root: filepath.Join(dir, "gh-cache")}
+	expired := saveGH(t, c, "old", 0, 48*time.Hour)
+	saveGH(t, c, "empty", 0, 0)
+	saveGH(t, c, "full", 10, time.Hour)
+
+	sweepOnce(s, TickerConfig{
+		Dir: filepath.Join(dir, "ci-logs"), GHCacheDir: c.Root,
+		MaxAge: 24 * time.Hour, MaxSize: 10, Interval: time.Hour,
+	})
+
+	if err := statMissing(filepath.Dir(expired)); err != nil {
+		t.Errorf("expired empty entry not removed: %v", err)
+	}
+	for _, key := range []string{"empty", "full"} {
+		if _, ok := c.Load(key); !ok {
+			t.Errorf("%s entry lost", key)
+		}
+	}
+}

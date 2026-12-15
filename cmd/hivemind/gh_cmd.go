@@ -232,7 +232,9 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 		return d.passthrough(ctx, args)
 	}
 	code := emit(d, res.stdout, res.stderr, res.code)
-	if res.code != 0 || len(res.stdout) == 0 {
+	// An empty answer is an answer (an issue with no comments), except for a run
+	// log: GitHub or an old gh can return an empty log that later has content.
+	if res.code != 0 || (cmd.Kind == ghcache.RunLog && len(res.stdout) == 0) {
 		return code
 	}
 	_, err = d.cache.Save(key, ghcache.Entry{ETags: etags, Stdout: res.stdout, Stderr: res.stderr})

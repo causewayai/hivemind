@@ -50,6 +50,28 @@ func TestCacheRoundTripAndPrune(t *testing.T) {
 	}
 }
 
+// An empty answer is an entry like any other: it loads, survives Prune, and is
+// still tied to its checksum.
+func TestCacheEmptyStdout(t *testing.T) {
+	c := Cache{Root: t.TempDir()}
+	path, err := c.Save("k", Entry{ETags: map[string]string{"p": "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := c.Load("k"); !ok || len(e.Stdout) != 0 || e.ETags["p"] != "1" {
+		t.Fatalf("Load = %+v ok=%v", e, ok)
+	}
+	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.Load("k"); ok {
+		t.Error("changed stdout.log still hits")
+	}
+}
+
 func TestKeyKeepsInvalidUTF8Distinct(t *testing.T) {
 	if Key("", "o/r", []string{"api", "p", "-q", "\xff"}) == Key("", "o/r", []string{"api", "p", "-q", "\xfe"}) {
 		t.Fatal("different bytes must give different keys")
