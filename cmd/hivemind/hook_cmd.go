@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/causewayai/hivemind/internal/cilog"
+	"github.com/causewayai/hivemind/internal/ghcache"
 )
 
 func runHook(args []string) int {
@@ -29,8 +29,9 @@ func runHook(args []string) int {
 }
 
 // runHookClaude implements the Claude Code PreToolUse contract: read the
-// payload, and if tool_input.command is a gh log fetch, emit a
-// hookSpecificOutput.updatedInput rewrite. Any other input: emit nothing,
+// payload, and if tool_input.command is one cacheable gh command,
+// emit a hookSpecificOutput.updatedInput rewrite. It never emits a permission
+// decision, so permission rules still apply. Any other input: emit nothing,
 // exit 0 (Claude Code proceeds with the original command).
 func runHookClaude(r io.Reader, w io.Writer) int {
 	raw, err := io.ReadAll(io.LimitReader(r, 1<<20))
@@ -50,7 +51,7 @@ func runHookClaude(r io.Reader, w io.Writer) int {
 		return 0
 	}
 	cmd, _ := payload.ToolInput["command"].(string)
-	rewritten, ok := cilog.RewriteGHLogCommand(cmd)
+	rewritten, ok := ghcache.Rewrite(cmd)
 	if !ok {
 		return 0
 	}
@@ -63,7 +64,7 @@ func runHookClaude(r io.Reader, w io.Writer) int {
 	resp := map[string]any{
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":            "PreToolUse",
-			"permissionDecisionReason": "hivemind CI-log cache: served from local cache or fetched+cached once",
+			"permissionDecisionReason": "hivemind gh cache: same output, revalidated with GitHub",
 			"updatedInput":             updated,
 		},
 	}

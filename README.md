@@ -7,7 +7,9 @@ read them back later or from another harness running on the same machine.
 This repository currently contains the **Local Edition daemon**: a single
 binary (`hivemindd`) that runs on your machine and speaks
 [MCP](https://modelcontextprotocol.io) (Model Context Protocol) over HTTP.
-There is no CLI or web UI yet — see [Limitations](#limitations) below.
+A companion CLI, `hivemind`, manages the daemon and provides
+[`hivemind gh`](#hivemind-gh); there is no web UI — see
+[Limitations](#limitations) below.
 
 For the full product vision, see [`intent.md`](intent.md) and
 [`docs/PRD.md`](docs/PRD.md). For implementation notes and open design
@@ -22,7 +24,7 @@ questions, see [`docs/DESIGN.md`](docs/DESIGN.md).
 ## Install
 
 Hivemind ships **two** binaries: `hivemindd` (the daemon) and `hivemind`
-(a client CLI — daemon management plus the [CI log cache](#ci-log-cache)).
+(a client CLI — daemon management plus [`hivemind gh`](#hivemind-gh)).
 Both are distributed via a Homebrew tap (macOS + Linux) and a Scoop
 bucket (Windows). The `hivemind` source repo and its releases are public, but
 the tap/bucket repos (`causewayai/homebrew-causewayai`,
@@ -110,12 +112,13 @@ All configuration is via environment variables; there is no config file.
 | Variable | Default | Description |
 |---|---|---|
 | `HIVEMIND_PORT` | `8420` | TCP port to listen on (loopback only); `0` picks a free port |
-| `HIVEMIND_DATA_DIR` | `~/.hivemind/hivemind.db` | SQLite database file. Its parent directory also holds the daemon's `daemon.port` / `daemon.pid` files and the CI log cache |
+| `HIVEMIND_DATA_DIR` | `~/.hivemind/hivemind.db` | SQLite database file. Its parent directory also holds the daemon's `daemon.port` / `daemon.pid` files and the `gh-cache` directory |
 | `HIVEMIND_EMBEDDING_DIM` | `768` | Dimensionality of stored embeddings — see [Embeddings](#embeddings-current-limitation) |
-| `HIVEMIND_CI_LOG_DIR` | `<data dir>/ci-logs` | Where raw CI logs are cached on disk |
-| `HIVEMIND_CI_LOG_MAX_AGE` | `720h` | Cached logs older than this are pruned by the hourly cleanup |
-| `HIVEMIND_CI_LOG_MAX_SIZE` | `524288000` | Soft cap (bytes) on total CI log cache size; oldest pruned first |
-| `HIVEMIND_CI_LOG_CLEANUP` | (unset) | Set to `off` to disable the daemon's hourly CI-log cleanup |
+| `HIVEMIND_CI_LOG_DIR` | `<data dir>/ci-logs` | Directory of logs saved by older `ci-logs` versions, which the cleanup still prunes. The CLI no longer uses it |
+| `HIVEMIND_CI_LOG_MAX_AGE` | `720h` | Answers in `gh-cache` (and old CI logs) saved longer ago than this are pruned by the hourly cleanup |
+| `HIVEMIND_CI_LOG_MAX_SIZE` | `524288000` | Soft cap (bytes) on saved output, applied to `gh-cache` and `ci-logs` separately; oldest pruned first |
+| `HIVEMIND_CI_LOG_CLEANUP` | (unset) | Set to `off` to disable the daemon's hourly cleanup of both |
+| `HIVEMIND_DEBUG` | (unset) | Read by the CLI. Any value makes `hivemind gh` print to stderr why it checked through `gh` instead of the daemon, or failed to record a run |
 
 Example, running on a custom port with an isolated data file (useful for
 trying things out without touching your real data):
@@ -154,26 +157,74 @@ curl -s -X POST http://127.0.0.1:8420/ \
 A healthy daemon responds with a JSON-RPC result containing `serverInfo` and
 `capabilities`.
 
-## CI log cache
+## `hivemind gh`
 
-`hivemind ci-logs` caches GitHub Actions run/job logs locally so a harness
-that already fetched a run never re-hits the GitHub API for it — this
-session or a past one.
+`hivemind gh` runs the GitHub CLI behind a cache, so that reading the same
+issue, API path or run log again does not fetch it again. Stdout, stderr and
+the exit code are `gh`'s own. A saved answer is used only after GitHub replies
+`304 Not Modified` to a conditional request, so every call needs the network.
 
 ```bash
-hivemind ci-logs run view <run-id> --log -R owner/repo
+hivemind gh issue view 44 --comments
+hivemind gh api "repos/OWNER/REPO/issues?state=open&labels=ready"
+hivemind gh run view <run-id> --log-failed -R owner/repo
 ```
 
-- **Cache hit** — prints the stored run summary and per-failed-job error
-  text; no network call.
-- **Cache miss** — runs the real `gh` (using your existing `gh auth`),
-  prints its output unchanged, saves the raw log under
-  `~/.hivemind/ci-logs/`, and records a run-summary entry plus one entry
-  per failed job. These are queryable via `memory_query` with
-  `external_id: "owner/repo#<run-id>"` and `source: "github-actions"`.
+`hivemind ci-logs` remains for existing hooks and rules, but only fetches run
+logs: `run view <run-id>` with `--log` or `--log-failed`, and optionally `-R`.
+Anything else exits 2 without running `gh`. A repeat `ci-logs run view` now
+prints the log itself, not a summary of it.
 
-The CLI starts `hivemindd` on demand — no `brew services` needed for this.
-Put the run id first: `run view <run-id> --log`, not `run view --log <run-id>`.
+### What is cached
+
+| Command | Flags allowed | Checked against |
+|---|---|---|
+| `issue view <number>` | `-R`, `-c`/`--comments`, `--json`, `-q`, `-t` | the issue; its comments if they are shown; with neither `--comments` nor `--json`, its sub-issues and blocking/blocked-by lists |
+| `api <path>` (GET) | `-X GET`, `-q`, `-t` | the same path |
+| `run view <run-id> --log` or `--log-failed` | `-R` | the run |
+
+Everything else passes through to `gh` uncached, including:
+
+- any other command or flag: all writes, `issue list`, issue URLs,
+  `gh api -H` / `--paginate` / `-f` / `graphql` / `{owner}` placeholders
+- `--json` fields other than `assignees`, `author`, `body`, `closedAt`,
+  `comments`, `createdAt`, `id`, `labels`, `milestone`, `number`,
+  `reactionGroups`, `state`, `stateReason`, `title`, `updatedAt`, `url`
+- `--jq` or `--template` expressions that depend on the clock or environment
+  (`now`, `env`, `timeago`, ...)
+- stdout on a terminal (also `GH_FORCE_TTY` or `CLICOLOR_FORCE`)
+- `GH_DEBUG`, `DEBUG`, `GH_TELEMETRY=log`, or `http2debug` in `GODEBUG`
+- more than 100 comments, sub-issues or dependencies
+- a repository that cannot be determined, or a failed freshness check
+
+Failed commands are never saved, nor are empty run logs, which can have content
+later. An empty answer from `issue view` or `api` is saved like any other.
+
+Answers are saved under `<data dir>/gh-cache` (by default
+`~/.hivemind/gh-cache`), readable only by you since they may come from private
+repositories. Saving a run log also records a run summary and one entry per
+failed job in memory, queryable with `source: "github-actions"` and
+`external_id: "owner/repo#<run-id>"`. A re-run fetches the new log but does not
+update the existing summary.
+
+Use a recent `gh`: 2.63.2 was too old for `issue view` and run logs.
+
+### The daemon and speed
+
+On github.com, `hivemindd` makes the freshness checks over connections it keeps
+open. To do so it takes your `gh` token from `gh auth token`, keeps it in memory
+only and sends it only to `api.github.com`. The CLI starts the daemon if none is
+running. If the daemon cannot answer, the checks go through `gh api`, which is
+slower.
+
+- Restart the daemon after upgrading (`hivemind daemon stop`, or restart your
+  service). An older one that is still running is not replaced by `hivemind gh`.
+- The daemon needs `gh` on its own `PATH`, which under a service manager may
+  differ from your shell's.
+- `HIVEMIND_DEBUG=1` shows why a check did not use the daemon.
+
+Measured on one issue: a direct `gh` call took about 0.85s, a cache hit about
+0.45s and a miss about 1.3s. Caching pays off only on repeat reads.
 
 ### Claude Code integration
 
@@ -181,22 +232,41 @@ Put the run id first: `run view <run-id> --log`, not `run view --log <run-id>`.
 hivemind hook install
 ```
 
-registers a `PreToolUse` hook that transparently rewrites
-`gh run view … --log` / `--log-failed` commands to `hivemind ci-logs …`
-before they run. `hivemind hook print` emits the settings snippet for
-manual installation. For other harnesses, see
+registers a `PreToolUse` hook that rewrites a cacheable `gh ...` command to
+`hivemind gh ...`. It only rewrites a single plain command beginning with `gh`:
+no pipes, redirects, chaining, variables or leading assignments.
+`hivemind hook print` emits the settings snippet for manual installation. For
+other harnesses, see
 [`docs/ci-log-cache-rules.md`](docs/ci-log-cache-rules.md).
+
+**Check your permission rules:**
+
+- Do not allow `Bash(hivemind gh:*)`. Commands that are not cached pass
+  through, so it would also allow writes and deletes.
+  Allow read forms only, such as `Bash(hivemind gh issue view:*)` and
+  `Bash(hivemind gh run view:*)`. `hivemind gh api` can write too.
+- Deny and ask rules for `gh ...` will not match the rewritten
+  `hivemind gh ...`. Mirror them.
+
+### Known limits
+
+- `issue view` shows project board information that the checks do not cover,
+  so that line can be stale.
+- A shell alias or function named `gh` is bypassed: `hivemind gh` runs the `gh`
+  found on `PATH`.
 
 ### Managing the daemon
 
 ```bash
 hivemind daemon status   # running? which port?
 hivemind daemon start    # start it (also happens automatically on first use)
-hivemind daemon stop     # stop a hivemind-started daemon
+hivemind daemon stop     # stop the running daemon
 ```
 
-Retention (age/size caps, disabling the hourly cleanup) is configured with
-the `HIVEMIND_CI_LOG_*` variables in [Configuration](#configuration).
+The cleanup of `gh-cache` is configured with the `HIVEMIND_CI_LOG_*` variables
+in [Configuration](#configuration), set in the daemon's environment. Age counts
+from when an answer was saved, not last read, and the cleanup runs only while
+the daemon does.
 
 ## Available tools
 
@@ -205,8 +275,8 @@ the `HIVEMIND_CI_LOG_*` variables in [Configuration](#configuration).
 Writes a new memory entry. By default it's scoped to the calling session —
 a harness cannot promote a memory to a broader scope after the fact (see
 [Scopes](#scopes-and-isolation)) — but the optional `scope` / `source_type` /
-`external_id` fields open the ETL upsert path used by, e.g., the
-[CI log cache](#ci-log-cache).
+`external_id` fields open the ETL upsert path used by, e.g., the run records of
+[`hivemind gh`](#hivemind-gh).
 
 | Field | Required | Description |
 |---|---|---|
@@ -315,7 +385,7 @@ Takes no input. Returns the scopes available in this edition:
 **A harness cannot promote its own memory from `session` to `user` scope.**
 This is intentional (see `intent.md`'s "Core Principle") — that decision
 requires explicit human action, and the Local Edition doesn't yet have a
-CLI or UI to perform it. In practice, everything a harness writes today
+command or UI to perform it. In practice, everything a harness writes today
 stays at `session` scope for the lifetime of that session.
 
 ## Embeddings (current limitation)
@@ -369,11 +439,10 @@ for the implementation plan this daemon was built from.
 
 This is an early Local Edition MVP. Known gaps, in rough order of impact:
 
-- **No CLI or UI** — no way to promote memory to `user` scope, browse/edit/
-  delete entries, or manage tags, except by talking MCP directly.
+- **No memory management in the CLI, and no UI** — no way to promote memory to
+  `user` scope, browse/edit/delete entries, or manage tags. Reading and writing
+  memory means talking MCP directly.
 - **No real embedding provider** — see [Embeddings](#embeddings-current-limitation) above.
-- **No ETL/bulk-write path** — no `external_id`-based upsert for ingesting
-  from Jira, GitHub, etc. yet.
 - **Result JSON uses Go's default field casing** (`ID`, `SessionID`, ...)
   rather than `snake_case` — a client consuming `memory_query` results
   needs to account for this until it's normalized.
