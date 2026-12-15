@@ -65,6 +65,11 @@ func run() error {
 	return serve(ctx, cfg)
 }
 
+// newServer bounds how long a client may take over its request headers.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+}
+
 // serve runs the daemon until ctx is cancelled, then shuts down gracefully.
 func serve(ctx context.Context, cfg *config.Config) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -112,7 +117,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	mux.Handle(ghcheck.Endpoint, ghcheck.NewHandler(ghcheck.GHToken, ghcheck.NewClient()))
 	mux.Handle("/", handler)
 
-	srv := &http.Server{Handler: mux}
+	srv := newServer(mux)
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

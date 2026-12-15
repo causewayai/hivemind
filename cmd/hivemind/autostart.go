@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -47,11 +48,14 @@ func ensureDaemon(ctx context.Context) (*mcp.ClientSession, error) {
 	if err := os.MkdirAll(filepath.Dir(logFilePath()), 0o755); err != nil {
 		return nil, err
 	}
-	logf, err := os.OpenFile(logFilePath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logf, err := os.OpenFile(logFilePath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = logf.Close() }()
+	if err := logf.Chmod(0o600); err != nil && runtime.GOOS != "windows" { // an older log was 0644
+		return nil, fmt.Errorf("daemon log: %w", err)
+	}
 
 	cmd := exec.Command(bin)
 	cmd.Stdout, cmd.Stderr = logf, logf
@@ -66,7 +70,11 @@ func ensureDaemon(ctx context.Context) (*mcp.ClientSession, error) {
 		if sess, err := dialDaemon(ctx); err == nil {
 			return sess, nil
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for hivemindd: %w", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	tail, _ := os.ReadFile(logFilePath())
 	return nil, fmt.Errorf("hivemindd did not become ready within 5s; recent log:\n%s", lastLines(string(tail), 20))

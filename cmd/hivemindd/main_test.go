@@ -142,3 +142,10 @@ func TestServe_WritesPortFileAndShutsDownCleanly(t *testing.T) {
 		t.Error("port file not cleaned up on shutdown")
 	}
 }
+
+// A client that never finishes its headers is not left connected.
+func TestNewServer_LimitsHeaderReads(t *testing.T) {
+	if got := newServer(http.NotFoundHandler()).ReadHeaderTimeout; got <= 0 || got > 10*time.Second {
+		t.Errorf("ReadHeaderTimeout = %s", got)
+	}
+}

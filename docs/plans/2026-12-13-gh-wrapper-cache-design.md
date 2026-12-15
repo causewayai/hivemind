@@ -108,20 +108,39 @@ connection). `hivemindd` now performs the checks over kept-alive connections.
 Commands themselves still run through `gh`.
 
 - **Endpoint:** `POST /gh/check` on the daemon's loopback listener. The request
-  holds a token fingerprint and a list of `{path, etag}`. The reply holds, per
-  path, `unchanged` or a new ETag and whether there is a next page. Response
-  bodies from GitHub are never returned.
+  holds a nonce, a timestamp, a list of `{path, etag}` and a MAC. The reply
+  holds, per path, `unchanged` or a new ETag and whether there is a next page,
+  and its own MAC. Response bodies from GitHub are never returned.
 - **Token:** the daemon runs `gh auth token --hostname github.com` itself and
-  keeps the result in memory only. The CLI runs the same command and sends the
-  SHA-256 of the result. A mismatch (after refreshing once) is refused. The
-  token never crosses the loopback connection and is never written or logged.
-  The fingerprint is also part of the cache key, so accounts never share
-  answers.
-- **Limits:** github.com only; GET only; relative paths under
-  `https://api.github.com/`; redirects are not followed; requests carrying an
-  `Origin` header are rejected.
+  keeps the result in memory only. The CLI runs the same command. The token
+  never crosses the loopback connection and is never written or logged.
+- **Signing:** both sides derive a key from the token,
+  `HMAC-SHA256(token, "hivemind gh check v1")`, which is never sent. The request
+  MAC covers the method, path, nonce, timestamp and checks. The reply MAC covers
+  the request nonce and the results. The daemon compares in constant time, and
+  refuses a request more than 30s from its clock, older than itself, or with a
+  nonce it has seen. The CLI ignores a reply that is unsigned or altered, so a
+  process squatting on the daemon's port cannot make a saved answer look current.
+- **Refreshing the token:** a request that does not fit the kept token makes the
+  daemon read it again, at most once every 5s. Requests that do fit never wait
+  for that read.
+- **Accounts:** a second value derived from the key is part of the cache key, so
+  accounts never share answers. It never leaves the CLI.
+- **Limits:** GET only; relative paths under `https://api.github.com/`;
+  redirects are not followed. The `Host` header must name the loopback address,
+  requests carrying an `Origin` header are rejected, and the daemon bounds the
+  time to read request headers.
+- **github.com only:** the CLI uses the daemon only if `GH_HOST` is github.com,
+  or is unset and gh's `hosts.yml` is absent, empty or lists github.com. This is
+  a file read, not a process.
+- **HTTP/1.1 only:** with `GODEBUG=http2debug`, which an autostarted daemon
+  inherits, Go's HTTP/2 client logs the `Authorization` header. The daemon
+  therefore speaks HTTP/1.1 to GitHub, keeping one connection per parallel
+  check. A connection that does not answer within 2s is replaced and the check
+  made again. The daemon log is created `0600`. `hivemind gh` passes through
+  under `http2debug`, so that gh's own log is never saved.
 - **Fallback:** any failure (no daemon, older daemon, other host, mismatch,
-  unexpected status) means checking through `gh api` as before. A daemon that
-  is not running is started once.
+  unexpected status, unsigned reply) means checking through `gh api` as before.
+  A daemon that is not running is started once, and waited for 2s at most.
 - **Meaning is unchanged:** only a 304 for an ETag that was sent counts as
   unchanged. A saved answer is never used without a check.

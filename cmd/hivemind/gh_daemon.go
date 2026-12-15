@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,55 +21,124 @@ import (
 	"github.com/causewayai/hivemind/internal/ghcheck"
 )
 
-// ghDaemon has hivemindd check queries using the token with fingerprint.
-type ghDaemon func(ctx context.Context, fingerprint string, queries []ghcheck.Query) ([]ghcheck.Result, error)
+// ghDaemon has hivemindd check queries, and accepts only an answer signed with
+// key.
+type ghDaemon func(ctx context.Context, key []byte, queries []ghcheck.Query) ([]ghcheck.Result, error)
 
 const (
 	daemonCheckTimeout = 8 * time.Second
+	// daemonStartTimeout is how long a command waits for a daemon it starts
+	// before checking through gh. The daemon carries on for the next one.
+	daemonStartTimeout = 2 * time.Second
 	maxReplyBytes      = 64 << 10
 )
 
 // onGitHubCom reports whether gh asks github.com, the only host whose token the
-// daemon uses.
+// daemon uses. It reads the environment and gh's hosts file and runs nothing.
+// Any doubt is a no.
+//
+// As gh chooses: GH_HOST, else the only configured host, else github.com. Here
+// a hosts file that does not list github.com at all is enough to say no.
 func onGitHubCom() bool {
-	host := os.Getenv("GH_HOST")
-	return host == "" || strings.EqualFold(host, "github.com")
+	if host := os.Getenv("GH_HOST"); host != "" {
+		return strings.EqualFold(host, "github.com")
+	}
+	b, err := os.ReadFile(filepath.Join(ghConfigDir(), "hosts.yml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	hosts := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		// Hosts are the unindented keys.
+		if strings.TrimSpace(line) == "" || strings.ContainsAny(line[:1], " \t#") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		name, _, _ := strings.Cut(line, ":")
+		if strings.EqualFold(strings.Trim(name, `"' `), "github.com") {
+			return true
+		}
+		hosts++
+	}
+	return hosts == 0
 }
 
-// ghFingerprint identifies the github.com account gh uses here, or is "" if gh
-// has no token for it. The token itself goes no further than this function.
-func ghFingerprint(ctx context.Context) string {
+// ghConfigDir is where gh keeps its configuration.
+func ghConfigDir() string {
+	if dir := os.Getenv("GH_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "gh")
+	}
+	if dir := os.Getenv("AppData"); dir != "" && runtime.GOOS == "windows" {
+		return filepath.Join(dir, "GitHub CLI")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "gh")
+}
+
+// ghSigningKey derives the daemon signing key from the github.com token gh uses
+// here, or is nil if gh has none. The token goes no further than this function.
+func ghSigningKey(ctx context.Context) []byte {
 	token, err := ghcheck.GHToken(ctx)
 	if err != nil {
+		return nil
+	}
+	return ghcheck.SigningKey(token)
+}
+
+// accountID names the account of a signing key in cache keys, so that one
+// account's answers are never another's. It stays in the CLI.
+func accountID(key []byte) string {
+	if len(key) == 0 {
 		return ""
 	}
-	return ghcheck.Fingerprint(token)
+	sum := sha256.Sum256(append([]byte("hivemind gh cache\x00"), key...))
+	return hex.EncodeToString(sum[:])
 }
 
 // daemonCheck asks the running daemon, starting it if there is none.
-func daemonCheck(ctx context.Context, fingerprint string, queries []ghcheck.Query) ([]ghcheck.Result, error) {
+func daemonCheck(ctx context.Context, key []byte, queries []ghcheck.Query) ([]ghcheck.Result, error) {
 	return checkViaDaemon(ctx, func(ctx context.Context) error {
 		sess, err := ensureDaemon(ctx)
 		if err != nil {
 			return err
 		}
 		return sess.Close()
-	}, fingerprint, queries)
+	}, key, queries)
 }
 
 // checkViaDaemon posts queries to the daemon. If nothing is listening it calls
-// start and tries once more. It never restarts a daemon that answers: one that
+// start, waiting daemonStartTimeout at most, and tries once more. It never restarts a daemon that answers: one that
 // is older than this endpoint just fails the check.
 func checkViaDaemon(ctx context.Context, start func(context.Context) error,
-	fingerprint string, queries []ghcheck.Query) ([]ghcheck.Result, error) {
-	res, err := postCheck(ctx, fingerprint, queries)
+	key []byte, queries []ghcheck.Query) ([]ghcheck.Result, error) {
+	res, err := postCheck(ctx, key, queries)
 	if !notListening(err) {
 		return res, err
 	}
-	if err := start(ctx); err != nil {
+	if err := startWithin(ctx, daemonStartTimeout, start); err != nil {
 		return nil, err
 	}
-	return postCheck(ctx, fingerprint, queries)
+	return postCheck(ctx, key, queries)
+}
+
+// startWithin runs start but gives up waiting after limit, even if start does
+// not heed its context: the lock it takes cannot be interrupted.
+func startWithin(ctx context.Context, limit time.Duration, start func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- start(ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // notListening reports whether err means no daemon took the request: it has not
@@ -75,12 +148,16 @@ func notListening(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || (errors.As(err, &op) && op.Op == "dial")
 }
 
-func postCheck(ctx context.Context, fingerprint string, queries []ghcheck.Query) ([]ghcheck.Result, error) {
+func postCheck(ctx context.Context, key []byte, queries []ghcheck.Query) ([]ghcheck.Result, error) {
 	port, err := readDaemonPort()
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(ghcheck.Request{Fingerprint: fingerprint, Checks: queries})
+	request, err := ghcheck.NewRequest(key, queries)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +184,14 @@ func postCheck(ctx context.Context, fingerprint string, queries []ghcheck.Query)
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReplyBytes)).Decode(&reply); err != nil {
 		return nil, err
 	}
-	return reply.Results, answersMatch(queries, reply.Results)
+	// Whatever holds the port, only the holder of the token can say this.
+	if !reply.SignedBy(key, request.Nonce) {
+		return nil, errors.New("daemon reply is not signed for this request")
+	}
+	if err := answersMatch(queries, reply.Results); err != nil {
+		return nil, err
+	}
+	return reply.Results, nil
 }
 
 // answersMatch reports whether results really answer queries: unchanged only
@@ -133,10 +217,10 @@ func answersMatch(queries []ghcheck.Query, results []ghcheck.Result) error {
 // Which lists to ask for in full depends on the first check, whose answer is not
 // known until the request returns. So if it has changed, the lists that came
 // back unchanged are asked for again without their ETags.
-func revalidateViaDaemon(ctx context.Context, daemon ghDaemon, fingerprint string, checks []ghcache.Check,
+func revalidateViaDaemon(ctx context.Context, daemon ghDaemon, key []byte, checks []ghcache.Check,
 	saved ghcache.Entry, hit bool) (etags map[string]string, current, ok bool, err error) {
 	ask := func(queries []ghcheck.Query) ([]ghcheck.Result, error) {
-		res, err := daemon(ctx, fingerprint, queries)
+		res, err := daemon(ctx, key, queries)
 		if err != nil {
 			return nil, err
 		}
@@ -190,10 +274,10 @@ func revalidateViaDaemon(ctx context.Context, daemon ghDaemon, fingerprint strin
 
 // checkFreshness is revalidate by way of the daemon, or through gh api if the
 // daemon cannot answer for any reason.
-func checkFreshness(ctx context.Context, d ghDeps, fingerprint string, checks []ghcache.Check,
+func checkFreshness(ctx context.Context, d ghDeps, key []byte, checks []ghcache.Check,
 	saved ghcache.Entry, hit bool) (etags map[string]string, current, ok bool) {
-	if fingerprint != "" {
-		etags, current, ok, err := revalidateViaDaemon(ctx, d.daemon, fingerprint, checks, saved, hit)
+	if len(key) > 0 {
+		etags, current, ok, err := revalidateViaDaemon(ctx, d.daemon, key, checks, saved, hit)
 		if err == nil {
 			return etags, current, ok
 		}

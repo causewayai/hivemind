@@ -3,8 +3,11 @@ package ghcheck
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -31,6 +35,7 @@ type fixture struct {
 	tokens  int // token source calls
 	seen    []*http.Request
 	logs    bytes.Buffer
+	ahead   time.Duration // how far the handler's clock is ahead
 }
 
 func newFixture(t *testing.T, github http.HandlerFunc) *fixture {
@@ -56,14 +61,18 @@ func newFixture(t *testing.T, github http.HandlerFunc) *fixture {
 		f.tokens++
 		return f.token, nil
 	}, client)
+	f.handler.(*handler).now = func() time.Time { return time.Now().Add(f.ahead) }
 	log.SetOutput(&f.logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return f
 }
 
-// do sends a request and checks that no token shows in the reply or the logs.
+// do sends a request and checks that no token shows in the reply or the logs,
+// and that a good reply is signed with the token for this request.
 func (f *fixture) do(r *http.Request) (int, Response) {
 	f.t.Helper()
+	sent, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(sent))
 	w := httptest.NewRecorder()
 	f.handler.ServeHTTP(w, r)
 	var head bytes.Buffer
@@ -78,17 +87,38 @@ func (f *fixture) do(r *http.Request) (int, Response) {
 		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
 			f.t.Fatalf("reply %q: %v", w.Body.String(), err)
 		}
+		var req Request
+		if err := json.Unmarshal(sent, &req); err != nil || !res.SignedBy(SigningKey(f.token), req.Nonce) {
+			f.t.Errorf("reply is not signed for the request: %q", w.Body.String())
+		}
 	}
 	return w.Code, res
 }
 
-func post(t *testing.T, fingerprint string, checks ...Query) *http.Request {
+// signed is a request from the holder of token.
+func signed(t *testing.T, token string, checks ...Query) Request {
 	t.Helper()
-	body, err := json.Marshal(Request{Fingerprint: fingerprint, Checks: checks})
+	req, err := NewRequest(SigningKey(token), checks)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return httptest.NewRequest(http.MethodPost, "/gh/check", bytes.NewReader(body))
+	return req
+}
+
+func send(t *testing.T, req Request) *http.Request {
+	t.Helper()
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/gh/check", bytes.NewReader(body))
+	r.Host = "127.0.0.1:8420"
+	return r
+}
+
+func post(t *testing.T, token string, checks ...Query) *http.Request {
+	t.Helper()
+	return send(t, signed(t, token, checks...))
 }
 
 // etagged answers 304 to the ETag "1" and otherwise 200.
@@ -106,7 +136,7 @@ func etagged(w http.ResponseWriter, r *http.Request) {
 
 func TestHandler_ReportsUnchangedAndChanged(t *testing.T) {
 	f := newFixture(t, etagged)
-	code, res := f.do(post(t, Fingerprint(fakeToken),
+	code, res := f.do(post(t, fakeToken,
 		Query{Path: "repos/o/r/issues/1", ETag: `"1"`},
 		Query{Path: "repos/o/r/issues/1/comments?per_page=100", ETag: `"0"`},
 		Query{Path: "repos/o/r/issues/2"},
@@ -140,24 +170,22 @@ func TestHandler_ReportsUnchangedAndChanged(t *testing.T) {
 func TestHandler_RefreshesTheTokenOnce(t *testing.T) {
 	f := newFixture(t, etagged)
 	q := Query{Path: "a"}
-	if code, _ := f.do(post(t, Fingerprint(fakeToken), q)); code != http.StatusOK || f.tokens != 1 {
+	if code, _ := f.do(post(t, fakeToken, q)); code != http.StatusOK || f.tokens != 1 {
 		t.Fatalf("cold: code=%d tokens=%d", code, f.tokens)
 	}
-	if f.do(post(t, Fingerprint(fakeToken), q)); f.tokens != 1 {
+	if f.do(post(t, fakeToken, q)); f.tokens != 1 {
 		t.Fatalf("warm: tokens=%d, want the token kept", f.tokens)
 	}
 
 	f.token = "fake-token-beta" // the account changed
-	if code, _ := f.do(post(t, Fingerprint(f.token), q)); code != http.StatusOK || f.tokens != 2 {
+	if code, _ := f.do(post(t, f.token, q)); code != http.StatusOK || f.tokens != 2 {
 		t.Fatalf("switched: code=%d tokens=%d", code, f.tokens)
 	}
 
 	sent := len(f.seen)
-	for _, fp := range []string{Fingerprint("fake-token-gamma"), "", "fake"} {
-		before := f.tokens
-		if code, _ := f.do(post(t, fp, q)); code != http.StatusConflict || f.tokens != before+1 {
-			t.Errorf("mismatch %q: code=%d refreshes=%d", fp, code, f.tokens-before)
-		}
+	f.ahead = refreshInterval
+	if code, _ := f.do(post(t, "fake-token-gamma", q)); code != http.StatusUnauthorized || f.tokens != 3 {
+		t.Errorf("mismatch: code=%d tokens=%d", code, f.tokens)
 	}
 	if len(f.seen) != sent {
 		t.Error("asked GitHub despite a mismatch")
@@ -166,8 +194,207 @@ func TestHandler_RefreshesTheTokenOnce(t *testing.T) {
 
 func TestHandler_ColdMismatchReadsTheTokenOnce(t *testing.T) {
 	f := newFixture(t, etagged)
-	if code, _ := f.do(post(t, Fingerprint("other"), Query{Path: "a"})); code != http.StatusConflict || f.tokens != 1 {
+	if code, _ := f.do(post(t, "other", Query{Path: "a"})); code != http.StatusUnauthorized || f.tokens != 1 {
 		t.Fatalf("code=%d tokens=%d", code, f.tokens)
+	}
+}
+
+func TestHandler_MismatchesCannotKeepRereadingTheToken(t *testing.T) {
+	f := newFixture(t, etagged)
+	q := Query{Path: "a"}
+	f.do(post(t, fakeToken, q))
+	for range 20 {
+		f.do(post(t, "wrong", q))
+	}
+	if f.tokens != 2 {
+		t.Fatalf("20 mismatches: tokens=%d, want one more read", f.tokens)
+	}
+	if code, _ := f.do(post(t, fakeToken, q)); code != http.StatusOK {
+		t.Errorf("real request after them: code=%d", code)
+	}
+	f.ahead = refreshInterval
+	f.do(post(t, "wrong", q))
+	if f.tokens != 3 {
+		t.Errorf("after the interval: tokens=%d", f.tokens)
+	}
+}
+
+func TestHandler_AFailingTokenSourceIsNotRetriedAtOnce(t *testing.T) {
+	reads := 0
+	h := NewHandler(func(context.Context) (string, error) {
+		reads++
+		return "", errors.New("no gh")
+	}, &http.Client{})
+	for range 5 {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, post(t, fakeToken, Query{Path: "a"}))
+		if w.Code == http.StatusOK {
+			t.Fatalf("code=%d", w.Code)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("reads=%d", reads)
+	}
+}
+
+// Reading the token again for one caller must not hold up those whose token is
+// already known.
+func TestHandler_ASlowRefreshDoesNotStallRealRequests(t *testing.T) {
+	var reads atomic.Int32
+	release := make(chan struct{})
+	reading := make(chan struct{})
+	h := NewHandler(func(context.Context) (string, error) {
+		if reads.Add(1) > 1 {
+			close(reading)
+			<-release
+		}
+		return fakeToken, nil
+	}, &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Etag": {"x"}}, Body: http.NoBody}, nil
+	})})
+	serve := func(token string) int {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, post(t, token, Query{Path: "a"}))
+		return w.Code
+	}
+	serve(fakeToken)
+
+	done := make(chan struct{})
+	go func() { defer close(done); serve("wrong") }()
+	<-reading
+	real := make(chan int)
+	go func() { real <- serve(fakeToken) }()
+	select {
+	case code := <-real:
+		if code != http.StatusOK {
+			t.Errorf("code=%d", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a real request waited for the refresh")
+		defer func() { <-real }()
+	}
+	close(release)
+	<-done
+}
+
+func TestHandler_RefusesAReplay(t *testing.T) {
+	f := newFixture(t, etagged)
+	req := signed(t, fakeToken, Query{Path: "a"})
+	if code, _ := f.do(send(t, req)); code != http.StatusOK {
+		t.Fatalf("first: code=%d", code)
+	}
+	sent := len(f.seen)
+	for _, ahead := range []time.Duration{0, maxSkew - time.Second, maxSkew + time.Second} {
+		f.ahead = ahead
+		if code, _ := f.do(send(t, req)); code != http.StatusUnauthorized {
+			t.Errorf("replay %s later: code=%d", ahead, code)
+		}
+	}
+	if len(f.seen) != sent {
+		t.Error("a replay reached GitHub")
+	}
+}
+
+func TestHandler_RefusesForgedRequests(t *testing.T) {
+	f := newFixture(t, etagged)
+	checks := []Query{{Path: "a", ETag: `"1"`}}
+	for name, change := range map[string]func(*Request){
+		"unsigned":      func(r *Request) { r.MAC = "" },
+		"other path":    func(r *Request) { r.Checks = []Query{{Path: "b", ETag: `"1"`}} },
+		"other ETag":    func(r *Request) { r.Checks = []Query{{Path: "a", ETag: `"2"`}} },
+		"another nonce": func(r *Request) { r.Nonce = strings.Repeat("0", len(r.Nonce)) },
+		"another time":  func(r *Request) { r.Time++ },
+		"short nonce":   func(r *Request) { r.Nonce = "1"; r.Sign(SigningKey(fakeToken)) },
+		"stale": func(r *Request) {
+			r.Time -= (maxSkew + time.Second).Milliseconds()
+			r.Sign(SigningKey(fakeToken))
+		},
+		"from the future": func(r *Request) {
+			r.Time += (maxSkew + time.Second).Milliseconds()
+			r.Sign(SigningKey(fakeToken))
+		},
+		// Nonces are forgotten on restart, so nothing older is taken.
+		"from before the daemon started": func(r *Request) {
+			r.Time -= 2000
+			r.Sign(SigningKey(fakeToken))
+		},
+	} {
+		req := signed(t, fakeToken, checks...)
+		change(&req)
+		if code, _ := f.do(send(t, req)); code != http.StatusUnauthorized {
+			t.Errorf("%s: code=%d, want 401", name, code)
+		}
+	}
+	if len(f.seen) != 0 {
+		t.Error("a forged request reached GitHub")
+	}
+}
+
+func TestSigning(t *testing.T) {
+	key := SigningKey(fakeToken)
+	req := signed(t, fakeToken, Query{Path: "a"})
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range [][]byte{[]byte("fake-token"), key, []byte(hex.EncodeToString(key)),
+		[]byte(base64.StdEncoding.EncodeToString(key))} {
+		if bytes.Contains(body, secret) {
+			t.Errorf("request carries a secret: %s", body)
+		}
+	}
+	if again := signed(t, fakeToken, Query{Path: "a"}); again.Nonce == req.Nonce {
+		t.Error("nonce reused")
+	}
+
+	res := Response{Results: []Result{{Path: "a", Unchanged: true}}}
+	res.Sign(key, req.Nonce)
+	if !res.SignedBy(key, req.Nonce) {
+		t.Fatal("good reply refused")
+	}
+	if res.SignedBy(SigningKey("other"), req.Nonce) || res.SignedBy(key, "other nonce") {
+		t.Error("reply taken for another key or request")
+	}
+	res.Results[0].Path = "b"
+	if res.SignedBy(key, req.Nonce) {
+		t.Error("tampered reply taken")
+	}
+	if (Response{}).SignedBy(key, req.Nonce) {
+		t.Error("unsigned reply taken")
+	}
+}
+
+func TestHandler_OnlyAnswersTheLoopbackHost(t *testing.T) {
+	f := newFixture(t, etagged)
+	for host, want := range map[string]int{
+		"127.0.0.1:8420": http.StatusOK, "localhost:8420": http.StatusOK, "[::1]:8420": http.StatusOK,
+		"evil.example:8420": http.StatusForbidden, "evil.example": http.StatusForbidden,
+		"192.168.1.2:8420": http.StatusForbidden, "127.0.0.1.evil.example:80": http.StatusForbidden,
+		"": http.StatusForbidden,
+	} {
+		r := post(t, fakeToken, Query{Path: "a"})
+		r.Host = host
+		if code, _ := f.do(r); code != want {
+			t.Errorf("Host %q: code=%d, want %d", host, code, want)
+		}
+	}
+}
+
+// A connection that has silently died answers nothing: the check is made again
+// on a new one, well inside its own time limit.
+func TestHandler_RetriesAHungConnection(t *testing.T) {
+	var calls atomic.Int32
+	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		etagged(w, r)
+	})
+	start := time.Now()
+	code, _ := f.do(post(t, fakeToken, Query{Path: "a"}))
+	if took := time.Since(start); code != http.StatusOK || calls.Load() != 2 || took > checkTimeout-time.Second {
+		t.Errorf("code=%d calls=%d took=%s", code, calls.Load(), took)
 	}
 }
 
@@ -176,7 +403,7 @@ func TestHandler_UnauthorizedDropsTheToken(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	})
 	for i := 1; i <= 2; i++ {
-		if code, _ := f.do(post(t, Fingerprint(fakeToken), Query{Path: "a", ETag: `"1"`})); code != http.StatusBadGateway {
+		if code, _ := f.do(post(t, fakeToken, Query{Path: "a", ETag: `"1"`})); code != http.StatusBadGateway {
 			t.Fatalf("code=%d", code)
 		}
 		if f.tokens != i {
@@ -209,7 +436,7 @@ func TestHandler_UnexpectedAnswersFail(t *testing.T) {
 				}
 				w.WriteHeader(c.status)
 			})
-			code, _ := f.do(post(t, Fingerprint(fakeToken), Query{Path: "good"}, Query{Path: "a", ETag: c.etag}))
+			code, _ := f.do(post(t, fakeToken, Query{Path: "good"}, Query{Path: "a", ETag: c.etag}))
 			if code != http.StatusBadGateway {
 				t.Errorf("code=%d, want 502", code)
 			}
@@ -221,7 +448,7 @@ func TestHandler_RedirectsAreNotFollowed(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://elsewhere.example/x", http.StatusMovedPermanently)
 	})
-	if code, _ := f.do(post(t, Fingerprint(fakeToken), Query{Path: "a"})); code != http.StatusBadGateway {
+	if code, _ := f.do(post(t, fakeToken, Query{Path: "a"})); code != http.StatusBadGateway {
 		t.Errorf("code=%d", code)
 	}
 	if len(f.seen) != 1 {
@@ -234,19 +461,20 @@ func TestHandler_ErrorsDoNotCarryTheToken(t *testing.T) {
 	log.SetOutput(&logs)
 	defer log.SetOutput(os.Stderr)
 	leaky := errors.New("boom " + fakeToken)
+	const unfit = fakeToken + "\n x"
 	for name, h := range map[string]http.Handler{
 		"token source": NewHandler(func(context.Context) (string, error) { return fakeToken, leaky }, &http.Client{}),
 		"transport": NewHandler(func(context.Context) (string, error) { return fakeToken, nil },
 			&http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, leaky })}),
-		"token unfit for a header": NewHandler(func(context.Context) (string, error) { return fakeToken + "\n x", nil },
+		"token unfit for a header": NewHandler(func(context.Context) (string, error) { return unfit, nil },
 			&http.Client{}),
 	} {
-		fp := Fingerprint(fakeToken)
+		token := fakeToken
 		if name == "token unfit for a header" {
-			fp = Fingerprint(fakeToken + "\n x")
+			token = unfit
 		}
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, post(t, fp, Query{Path: "a"}))
+		h.ServeHTTP(w, post(t, token, Query{Path: "a"}))
 		if w.Code == http.StatusOK || strings.Contains(w.Body.String()+logs.String(), "fake-token") {
 			t.Errorf("%s: code=%d body=%q logs=%q", name, w.Code, w.Body.String(), logs.String())
 		}
@@ -255,24 +483,27 @@ func TestHandler_ErrorsDoNotCarryTheToken(t *testing.T) {
 
 func TestHandler_Rejects(t *testing.T) {
 	f := newFixture(t, etagged)
-	fp := Fingerprint(fakeToken)
 
-	origin := post(t, fp, Query{Path: "a"})
+	origin := post(t, fakeToken, Query{Path: "a"})
 	origin.Header.Set("Origin", "http://127.0.0.1")
-	null := post(t, fp, Query{Path: "a"})
+	null := post(t, fakeToken, Query{Path: "a"})
 	null.Header["Origin"] = []string{""}
+	local := func(method, body string) *http.Request {
+		r := httptest.NewRequest(method, "/gh/check", strings.NewReader(body))
+		r.Host = "127.0.0.1:8420"
+		return r
+	}
 	for name, c := range map[string]struct {
 		r    *http.Request
 		code int
 	}{
 		"origin":       {origin, http.StatusForbidden},
 		"empty origin": {null, http.StatusForbidden},
-		"GET":          {httptest.NewRequest(http.MethodGet, "/gh/check", nil), http.StatusMethodNotAllowed},
-		"not JSON":     {httptest.NewRequest(http.MethodPost, "/gh/check", strings.NewReader("{")), http.StatusBadRequest},
-		"huge": {httptest.NewRequest(http.MethodPost, "/gh/check",
-			strings.NewReader(`{"fingerprint":"`+strings.Repeat("a", 1<<20)+`"}`)), http.StatusBadRequest},
-		"no checks": {post(t, fp), http.StatusBadRequest},
-		"too many":  {post(t, fp, make([]Query, 17)...), http.StatusBadRequest},
+		"GET":          {local(http.MethodGet, ""), http.StatusMethodNotAllowed},
+		"not JSON":     {local(http.MethodPost, "{"), http.StatusBadRequest},
+		"huge":         {local(http.MethodPost, `{"nonce":"`+strings.Repeat("a", 1<<20)+`"}`), http.StatusBadRequest},
+		"no checks":    {post(t, fakeToken), http.StatusBadRequest},
+		"too many":     {post(t, fakeToken, make([]Query, 17)...), http.StatusBadRequest},
 	} {
 		if code, _ := f.do(c.r); code != c.code {
 			t.Errorf("%s: code=%d, want %d", name, code, c.code)
@@ -284,7 +515,7 @@ func TestHandler_Rejects(t *testing.T) {
 		"evil.example://x", "repos/../../x", "repos/%2e%2e/x", "repos/o/r?x=..", "user@evil.example", "@evil.example",
 		`\\evil.example\x`, "a b", "a\r\nHost: evil.example", "a#b", "a%zz",
 	} {
-		if code, _ := f.do(post(t, fp, Query{Path: "a"}, Query{Path: path})); code != http.StatusBadRequest {
+		if code, _ := f.do(post(t, fakeToken, Query{Path: "a"}, Query{Path: path})); code != http.StatusBadRequest {
 			t.Errorf("path %q: code=%d, want 400", path, code)
 		}
 	}
@@ -307,7 +538,7 @@ func TestHandler_ChecksRunConcurrently(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	})
-	code, _ := f.do(post(t, Fingerprint(fakeToken), Query{Path: "a"}, Query{Path: "b"}, Query{Path: "c"}))
+	code, _ := f.do(post(t, fakeToken, Query{Path: "a"}, Query{Path: "b"}, Query{Path: "c"}))
 	if code != http.StatusOK {
 		t.Fatalf("code=%d", code)
 	}

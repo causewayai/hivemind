@@ -24,7 +24,7 @@ type ghDeps struct {
 	cache          ghcache.Cache
 	binary         func() (string, error) // identifies the gh that will run
 	capture        ghCapture
-	fingerprint    func(ctx context.Context) string // of the github.com token
+	signingKey     func(ctx context.Context) []byte // from the github.com token
 	daemon         ghDaemon
 	passthrough    func(ctx context.Context, args []string) int
 	record         func(ctx context.Context, repo, runID string, log []byte, logPath string) error
@@ -39,7 +39,7 @@ func runGH(args []string) int {
 		cache:       ghcache.Cache{Root: filepath.Join(runtimeDir(), "gh-cache")},
 		binary:      ghBinaryID,
 		capture:     captureGH,
-		fingerprint: ghFingerprint,
+		signingKey:  ghSigningKey,
 		daemon:      daemonCheck,
 		passthrough: passthroughGH,
 		record:      recordRunInMemory,
@@ -189,7 +189,10 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 	cmd, ok := ghcache.Classify(args)
 	// Debug and telemetry logs on stderr describe one run, so they cannot be
 	// replayed.
-	debugging := os.Getenv("GH_DEBUG") != "" || os.Getenv("DEBUG") != ""
+	// gh's HTTP/2 log (GODEBUG=http2debug) also carries its token, so it must
+	// not reach the cache.
+	debugging := os.Getenv("GH_DEBUG") != "" || os.Getenv("DEBUG") != "" ||
+		strings.Contains(os.Getenv("GODEBUG"), "http2debug")
 	telemetry := strings.EqualFold(strings.TrimSpace(os.Getenv("GH_TELEMETRY")), "log")
 	if !ok || d.tty || debugging || telemetry {
 		return d.passthrough(ctx, args)
@@ -205,15 +208,14 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 		}
 	}
 
-	var fingerprint string
+	var signingKey []byte
 	if onGitHubCom() {
-		fingerprint = d.fingerprint(ctx)
+		signingKey = d.signingKey(ctx)
 	}
-	// The fingerprint keeps one account's answers from another.
-	key := ghcache.Key(os.Getenv("GH_HOST"), repo, append([]string{binary, fingerprint}, args...))
+	key := ghcache.Key(os.Getenv("GH_HOST"), repo, append([]string{binary, accountID(signingKey)}, args...))
 	saved, hit := d.cache.Load(key)
 
-	etags, current, ok := checkFreshness(ctx, d, fingerprint, cmd.Checks(repo), saved, hit)
+	etags, current, ok := checkFreshness(ctx, d, signingKey, cmd.Checks(repo), saved, hit)
 	if !ok {
 		return d.passthrough(ctx, args)
 	}

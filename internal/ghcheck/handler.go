@@ -2,10 +2,10 @@ package ghcheck
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,41 +19,86 @@ const (
 	maxRequestBytes = 64 << 10
 	maxChecks       = 16
 	// maxDrainBytes is how much of a response body is read and thrown away so
-	// that an HTTP/1.1 connection can be used again.
+	// that the connection can be used again.
 	maxDrainBytes = 4 << 20
-	checkTimeout  = 5 * time.Second
+
+	checkTimeout = 5 * time.Second
+	// healthTimeout is how long a connection has to answer before it is taken
+	// to have died and the check is made again on a new one.
+	healthTimeout = 2 * time.Second
+
+	// maxSkew is how old a request may be. Nonces are kept for longer.
+	maxSkew         = 30 * time.Second
+	minNonce        = 32
+	maxNonce        = 64
+	maxNonces       = 10000
+	refreshInterval = 5 * time.Second
 )
 
-var errMismatch = errors.New("token fingerprint does not match")
+var (
+	errMismatch = errors.New("request is not signed with the daemon's token")
+	errNoToken  = errors.New("no token")
+)
 
 // NewClient is the client for the daemon's checks: it keeps connections to
-// GitHub open between commands, and notices when one has silently died.
+// GitHub open between commands.
+//
+// It speaks HTTP/1.1 only. With GODEBUG=http2debug, which an autostarted daemon
+// inherits, Go's HTTP/2 client logs every header, Authorization included. The
+// transport is built from nothing because a clone of the default one still
+// offers HTTP/2 in its TLS settings.
 func NewClient() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.IdleConnTimeout = 5 * time.Minute
-	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 3 * time.Second}
-	return &http.Client{Transport: t}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &http.Client{Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		Protocols:           protocols,
+		MaxIdleConnsPerHost: maxChecks, // the checks of a command run together
+		IdleConnTimeout:     5 * time.Minute,
+		TLSHandshakeTimeout: checkTimeout,
+	}}
 }
 
 type handler struct {
-	source func(context.Context) (string, error)
-	client http.Client
+	source  func(context.Context) (string, error)
+	client  http.Client
+	now     func() time.Time
+	started time.Time
 
-	mu    sync.Mutex
-	token string
+	mu       sync.Mutex // guards the fields below; never held during a read
+	token    string
+	nextRead time.Time            // no token is read before this
+	nonces   map[string]time.Time // seen, and when each may be forgotten
+
+	reading sync.Mutex // one read of the token at a time
 }
 
 // NewHandler serves freshness checks using token and client. It does not follow
 // redirects, whatever client would do.
 func NewHandler(token func(context.Context) (string, error), client *http.Client) http.Handler {
-	h := &handler{source: token, client: *client}
+	h := &handler{source: token, client: *client, now: time.Now, started: time.Now(), nonces: map[string]time.Time{}}
 	h.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return h
+}
+
+// loopbackHost reports whether a Host header names this machine, which one from
+// a page that has rebound its own name to 127.0.0.1 does not.
+func loopbackHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // ServeHTTP answers a Request. Every failure is a bare status with a fixed
 // message, after which the caller checks another way.
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !loopbackHost(r.Host) {
+		http.Error(w, "host not allowed", http.StatusForbidden)
+		return
+	}
 	// Browsers send Origin with a cross-origin POST; hivemind never does.
 	if _, ok := r.Header["Origin"]; ok {
 		http.Error(w, "origin not allowed", http.StatusForbidden)
@@ -76,13 +121,25 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token, err := h.tokenFor(r.Context(), req.Fingerprint)
+	// The age is checked first, so that a stale request costs nothing.
+	sent := time.UnixMilli(req.Time)
+	if age := h.now().Sub(sent); age > maxSkew || age < -maxSkew || req.Time < h.started.UnixMilli() ||
+		len(req.Nonce) < minNonce || len(req.Nonce) > maxNonce {
+		http.Error(w, "request is stale or malformed", http.StatusUnauthorized)
+		return
+	}
+	token, err := h.tokenFor(r.Context(), req)
 	if errors.Is(err, errMismatch) {
-		http.Error(w, errMismatch.Error(), http.StatusConflict)
+		http.Error(w, errMismatch.Error(), http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
-		http.Error(w, "no token", http.StatusBadGateway)
+		http.Error(w, errNoToken.Error(), http.StatusBadGateway)
+		return
+	}
+	// Only now, so that nobody without the token can fill the list.
+	if !h.firstUse(req.Nonce) {
+		http.Error(w, "nonce already used", http.StatusUnauthorized)
 		return
 	}
 
@@ -105,6 +162,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	res.Sign(SigningKey(token), req.Nonce)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
 }
@@ -126,34 +184,77 @@ func apiURL(path string) (*url.URL, error) {
 	return u, nil
 }
 
-// tokenFor returns the token with fingerprint want, reading it again once if
-// the one kept does not match.
-func (h *handler) tokenFor(ctx context.Context, want string) (string, error) {
+// kept returns the token in memory if req is signed with it.
+func (h *handler) kept(req Request) (string, bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	matches := func() bool {
-		return h.token != "" && subtle.ConstantTimeCompare([]byte(Fingerprint(h.token)), []byte(want)) == 1
+	token := h.token
+	h.mu.Unlock()
+	return token, token != "" && req.SignedBy(SigningKey(token))
+}
+
+// tokenFor returns the token that req is signed with, reading it again if the
+// one kept does not fit. Requests that fit the kept one never wait for a read,
+// and reads that others can provoke are at least refreshInterval apart.
+func (h *handler) tokenFor(ctx context.Context, req Request) (string, error) {
+	if token, ok := h.kept(req); ok {
+		return token, nil
 	}
-	if matches() {
-		return h.token, nil
+	h.reading.Lock()
+	defer h.reading.Unlock()
+	if token, ok := h.kept(req); ok { // read while we waited
+		return token, nil
 	}
-	token, err := h.source(ctx)
+	h.mu.Lock()
+	had, next := h.token != "", h.nextRead
+	h.mu.Unlock()
+	if h.now().Before(next) {
+		return "", errMismatch
+	}
+	// A caller that hangs up must not waste the read.
+	token, err := h.source(context.WithoutCancel(ctx))
+	h.mu.Lock()
+	if err == nil {
+		h.token = token
+	}
+	if had || err != nil {
+		h.nextRead = h.now().Add(refreshInterval)
+	}
+	h.mu.Unlock()
 	if err != nil {
-		return "", errors.New("no token")
+		return "", errNoToken
 	}
-	h.token = token
-	if !matches() {
+	if !req.SignedBy(SigningKey(token)) {
 		return "", errMismatch
 	}
 	return token, nil
 }
 
+// forget drops a token GitHub no longer takes, so that the next request reads
+// it again.
 func (h *handler) forget(token string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.token == token {
-		h.token = ""
+		h.token, h.nextRead = "", time.Time{}
 	}
+}
+
+// firstUse records nonce, and reports false if it has been seen. A nonce is
+// kept while a request carrying it could still pass the age check.
+func (h *handler) firstUse(nonce string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	for n, expires := range h.nonces {
+		if now.After(expires) {
+			delete(h.nonces, n)
+		}
+	}
+	if _, seen := h.nonces[nonce]; seen || len(h.nonces) >= maxNonces {
+		return false
+	}
+	h.nonces[nonce] = now.Add(2 * maxSkew)
+	return true
 }
 
 // check makes one conditional GET. Only a 304 to the ETag sent, or a 200 with
@@ -161,19 +262,15 @@ func (h *handler) forget(token string) {
 func (h *handler) check(ctx context.Context, token string, u *url.URL, q Query) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return Result{}, err
+	healthy, stop := context.WithTimeout(ctx, healthTimeout)
+	defer stop()
+	resp, err := h.get(healthy, token, u, q.ETag)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		h.client.CloseIdleConnections() // the others may have died with it
+		resp, err = h.get(ctx, token, u, q.ETag)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "hivemindd")
-	if q.ETag != "" {
-		req.Header.Set("If-None-Match", q.ETag)
-	}
-	resp, err := h.client.Do(req)
 	if err != nil {
-		h.client.CloseIdleConnections() // the next check gets a fresh one
+		h.client.CloseIdleConnections()
 		return Result{}, err
 	}
 	defer func() {
@@ -194,4 +291,18 @@ func (h *handler) check(ctx context.Context, token string, u *url.URL, q Query) 
 		}, nil
 	}
 	return Result{}, errors.New("unexpected answer from GitHub")
+}
+
+func (h *handler) get(ctx context.Context, token string, u *url.URL, etag string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "hivemindd")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	return h.client.Do(req)
 }

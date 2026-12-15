@@ -30,7 +30,7 @@ type fakeGH struct {
 	recordErr    error
 	mu           sync.Mutex // the later checks run concurrently
 
-	account     string // token fingerprint; "" means gh has no github.com token
+	account     string // stands for the signing key; "" means gh has no github.com token
 	daemonDown  bool
 	daemonAsked [][]ghcheck.Query
 }
@@ -41,6 +41,7 @@ func isolateGH(t *testing.T) {
 	for _, k := range []string{"GH_HOST", "GH_REPO", "GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE", "HIVEMIND_DEBUG", "GH_TELEMETRY"} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("GH_CONFIG_DIR", t.TempDir()) // never read the user's hosts
 }
 
 func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
@@ -70,10 +71,10 @@ func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
 			f.real++
 			return ghResult{stdout: []byte(f.out), stderr: []byte("note\n"), code: f.code}, nil
 		},
-		fingerprint: func(context.Context) string { return f.account },
-		daemon: func(_ context.Context, fingerprint string, checks []ghcheck.Query) ([]ghcheck.Result, error) {
+		signingKey: func(context.Context) []byte { return []byte(f.account) },
+		daemon: func(_ context.Context, key []byte, checks []ghcheck.Query) ([]ghcheck.Result, error) {
 			f.daemonAsked = append(f.daemonAsked, checks)
-			if f.daemonDown || fingerprint != f.account {
+			if f.daemonDown || string(key) != f.account {
 				return nil, errors.New("daemon unavailable")
 			}
 			res := make([]ghcheck.Result, len(checks))
@@ -151,6 +152,8 @@ func TestGH_Passthrough(t *testing.T) {
 		// Debug logs on stderr describe one run and must not be replayed.
 		{"GH_DEBUG", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GH_DEBUG", "api") }},
 		{"DEBUG", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("DEBUG", "1") }},
+		// gh's own HTTP/2 log prints its token, which must not be saved.
+		{"GODEBUG=http2debug", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GODEBUG", "http2debug=1") }},
 		{"GH_TELEMETRY=log", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GH_TELEMETRY", "LOG") }},
 		{"gh cannot be identified", "issue view 1 -R o/r", func(_ *testing.T, d *ghDeps, _ *fakeGH) {
 			d.binary = func() (string, error) { return "", exec.ErrNotFound }
