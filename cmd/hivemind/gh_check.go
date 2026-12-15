@@ -17,8 +17,10 @@ type ghCapture func(ctx context.Context, args ...string) (ghResult, error)
 
 type checkResult struct {
 	unchanged bool
-	etag      string
-	hasNext   bool
+	// etag and hasNext are set only on a 200. A 304 carries no Link header, so
+	// hasNext == false then means unknown, not no next page.
+	etag    string
+	hasNext bool
 }
 
 // checkETag asks GitHub whether path still matches etag. Any answer other than

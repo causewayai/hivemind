@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/causewayai/hivemind/internal/cilog"
@@ -232,19 +231,6 @@ func cacheMiss(ctx context.Context, d cilogsDeps, sess *mcp.ClientSession, repo 
 		fmt.Fprintf(os.Stderr, "hivemind: gh log fetch failed: %v\n", err)
 		return 1
 	}
-	metaOut, err := d.gh(ctx, "run", "view", a.runID, "-R", repo, "--json",
-		"workflowName,conclusion,headSha,headBranch,event,jobs")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "hivemind: gh metadata fetch failed: %v\n", err)
-		return 1
-	}
-	var meta cilog.RunMeta
-	if err := json.Unmarshal(metaOut, &meta); err != nil {
-		fmt.Fprintf(os.Stderr, "hivemind: parsing gh metadata: %v\n", err)
-		return 1
-	}
-	meta.Repo, meta.RunID = repo, a.runID
-
 	cacheDir := os.Getenv("HIVEMIND_CI_LOG_DIR")
 	if cacheDir == "" {
 		cacheDir = filepath.Join(runtimeDir(), "ci-logs")
@@ -259,31 +245,9 @@ func cacheMiss(ctx context.Context, d cilogsDeps, sess *mcp.ClientSession, repo 
 		return 1
 	}
 
-	summaryTags := append(cilog.Tags(repo, a.runID, meta.WorkflowName, meta.HeadSHA, meta.StatusWord()), cilog.LogPathTag(runLog))
-	if err := writeEntry(ctx, sess, writeArgs{
-		content:    cilog.BuildRunSummary(meta),
-		externalID: cilog.RunExternalID(repo, a.runID),
-		tags:       summaryTags,
-	}); err != nil {
-		fmt.Fprintf(os.Stderr, "hivemind: caching summary: %v\n", err)
+	if err := recordRun(ctx, d.gh, sess, repo, a.runID, logOut, runLog); err != nil {
+		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
 		return 1
-	}
-	for _, j := range meta.FailedJobs() {
-		body := cilog.ExtractJobFailure(string(logOut), j.Name)
-		if body == "" {
-			body = fmt.Sprintf("job %q failed (no error lines isolated; see %s)", j.Name, runLog)
-		}
-		if err := writeEntry(ctx, sess, writeArgs{
-			content:    body,
-			externalID: cilog.JobExternalID(repo, a.runID, itoa64(j.DatabaseID)),
-			tags: []string{
-				"repo:" + repo, "run_id:" + a.runID, "job:" + j.Name,
-				"status:fail", cilog.LogPathTag(runLog),
-			},
-		}); err != nil {
-			fmt.Fprintf(os.Stderr, "hivemind: caching job failure: %v\n", err)
-			return 1
-		}
 	}
 
 	if _, err := d.stdout.Write(logOut); err != nil {
@@ -292,33 +256,3 @@ func cacheMiss(ctx context.Context, d cilogsDeps, sess *mcp.ClientSession, repo 
 	}
 	return 0
 }
-
-type writeArgs struct {
-	content    string
-	externalID string
-	tags       []string
-}
-
-func writeEntry(ctx context.Context, sess *mcp.ClientSession, w writeArgs) error {
-	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
-		Name: "memory_write",
-		Arguments: map[string]any{
-			"session_id":  "hivemind-cli",
-			"content":     w.content,
-			"source":      cilog.Source,
-			"scope":       "user",
-			"source_type": "etl",
-			"external_id": w.externalID,
-			"tags":        w.tags,
-		},
-	})
-	if err != nil {
-		return err
-	}
-	if res.IsError {
-		return fmt.Errorf("memory_write error result")
-	}
-	return nil
-}
-
-func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
