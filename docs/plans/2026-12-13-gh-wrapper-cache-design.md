@@ -99,3 +99,29 @@ parsed as quoted arguments, not rejected or split.
 Use a fake `gh` to cover: hit, miss, changed, check failure, empty output,
 non-zero exit, each pass-through case, and byte-for-byte equality between
 cached and direct output. Then run a manual pass against Detour.
+
+## Addendum: faster checks through the daemon
+
+Added 2026-12-14. A cached `issue view` took 1.1s against 0.99s uncached,
+because each check started a `gh` process (about 480ms per check, mostly a new
+connection). `hivemindd` now performs the checks over kept-alive connections.
+Commands themselves still run through `gh`.
+
+- **Endpoint:** `POST /gh/check` on the daemon's loopback listener. The request
+  holds a token fingerprint and a list of `{path, etag}`. The reply holds, per
+  path, `unchanged` or a new ETag and whether there is a next page. Response
+  bodies from GitHub are never returned.
+- **Token:** the daemon runs `gh auth token --hostname github.com` itself and
+  keeps the result in memory only. The CLI runs the same command and sends the
+  SHA-256 of the result. A mismatch (after refreshing once) is refused. The
+  token never crosses the loopback connection and is never written or logged.
+  The fingerprint is also part of the cache key, so accounts never share
+  answers.
+- **Limits:** github.com only; GET only; relative paths under
+  `https://api.github.com/`; redirects are not followed; requests carrying an
+  `Origin` header are rejected.
+- **Fallback:** any failure (no daemon, older daemon, other host, mismatch,
+  unexpected status) means checking through `gh api` as before. A daemon that
+  is not running is started once.
+- **Meaning is unchanged:** only a 304 for an ETag that was sent counts as
+  unchanged. A saved answer is never used without a check.

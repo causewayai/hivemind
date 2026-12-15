@@ -1289,3 +1289,24 @@ Expected: `core calls on hit: 0` and `identical`. Repeat with `gh api "repos/Pro
 For CI logs, use a run of `apple-build.yml` or `swiftlint.yml` if one exists; otherwise report that log caching is unverified against real GitHub.
 
 Finish with `"$S/hivemind" daemon stop` and report the results, including anything that did not match.
+
+---
+
+### Task 6b: Checks through the daemon
+
+Do this before Task 7. Follow the design doc's "Addendum: faster checks through
+the daemon" exactly.
+
+**Files:** create `internal/ghcheck/` (stdlib only; the handler, given a token
+source and an HTTP client) with tests against `httptest`; mount it at
+`/gh/check` in `cmd/hivemindd/main.go`; create `cmd/hivemind/gh_daemon.go` (the
+client) and use it from `revalidate`, falling back to `checkETag`. Add a
+depguard rule for `internal/ghcheck` like the one for `ghcache`.
+
+**Must be tested:** 304 and 200 results; `Link` next page; fingerprint mismatch
+and one token refresh; 401 from GitHub; `Origin` header rejected; a path that
+tries to leave api.github.com (`//host`, `http://`, `..`, `@`) rejected;
+redirects not followed; the token absent from responses, errors and logs; CLI
+fallback for each failure; non-github.com host never sent to the daemon.
+
+Task 9 also records the time of a direct call, a miss and a hit.
