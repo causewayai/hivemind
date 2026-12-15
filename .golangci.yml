@@ -61,6 +61,14 @@ linters:
             - pkg: github.com/causewayai/hivemind
               desc: "internal/store is a foundational package (embeddings are passed in as []float32) and must not depend on any other package in this module"
 
+        # Linked into both the CLI and the daemon, so stdlib-only.
+        ghcheck:
+          files:
+            - "**/internal/ghcheck/**"
+          deny:
+            - pkg: github.com/causewayai/hivemind
+              desc: "internal/ghcheck is stdlib-only and must not depend on any other package in this module"
+
         # Service layer: may depend on the foundational packages above, but
         # not on the daemon entrypoint that wires it together.
         mcpserver:

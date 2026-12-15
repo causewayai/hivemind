@@ -99,6 +99,7 @@ func TestRunGH_CachedBytesMatchDirect(t *testing.T) {
 	runs := filepath.Join(dir, "runs")
 	t.Setenv("FAKE_GH_RUNS", runs)
 	installFakeGH(t, `
+[ "$1" = auth ] && exit 1 # no token: the daemon is not used
 if [ "$1" = api ]; then
   case "$*" in *'If-None-Match: "1"'*) printf 'HTTP/2.0 304 Not Modified\n\r\n'; exit 1;; esac
   printf 'HTTP/2.0 200 OK\nEtag: "1"\r\n\r\n{}'; exit 0

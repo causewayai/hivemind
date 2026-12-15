@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/causewayai/hivemind/internal/ghcache"
+	"github.com/causewayai/hivemind/internal/ghcheck"
 )
 
 // fakeGH answers freshness checks from etag and real commands from out.
@@ -28,6 +29,10 @@ type fakeGH struct {
 	recorded     []string
 	recordErr    error
 	mu           sync.Mutex // the later checks run concurrently
+
+	account     string // token fingerprint; "" means gh has no github.com token
+	daemonDown  bool
+	daemonAsked [][]ghcheck.Query
 }
 
 // isolateGH clears the environment that changes what hivemind gh does.
@@ -64,6 +69,21 @@ func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
 			}
 			f.real++
 			return ghResult{stdout: []byte(f.out), stderr: []byte("note\n"), code: f.code}, nil
+		},
+		fingerprint: func(context.Context) string { return f.account },
+		daemon: func(_ context.Context, fingerprint string, checks []ghcheck.Query) ([]ghcheck.Result, error) {
+			f.daemonAsked = append(f.daemonAsked, checks)
+			if f.daemonDown || fingerprint != f.account {
+				return nil, errors.New("daemon unavailable")
+			}
+			res := make([]ghcheck.Result, len(checks))
+			for i, q := range checks {
+				res[i] = ghcheck.Result{Path: q.Path, ETag: f.etag}
+				if q.ETag == f.etag {
+					res[i] = ghcheck.Result{Path: q.Path, Unchanged: true}
+				}
+			}
+			return res, nil
 		},
 		passthrough: func(context.Context, []string) int { f.passed++; return 0 },
 		record: func(_ context.Context, repo, runID string, _ []byte, _ string) error {

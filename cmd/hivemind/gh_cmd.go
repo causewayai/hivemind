@@ -24,6 +24,8 @@ type ghDeps struct {
 	cache          ghcache.Cache
 	binary         func() (string, error) // identifies the gh that will run
 	capture        ghCapture
+	fingerprint    func(ctx context.Context) string // of the github.com token
+	daemon         ghDaemon
 	passthrough    func(ctx context.Context, args []string) int
 	record         func(ctx context.Context, repo, runID string, log []byte, logPath string) error
 }
@@ -37,6 +39,8 @@ func runGH(args []string) int {
 		cache:       ghcache.Cache{Root: filepath.Join(runtimeDir(), "gh-cache")},
 		binary:      ghBinaryID,
 		capture:     captureGH,
+		fingerprint: ghFingerprint,
+		daemon:      daemonCheck,
 		passthrough: passthroughGH,
 		record:      recordRunInMemory,
 	}, args)
@@ -201,10 +205,15 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 		}
 	}
 
-	key := ghcache.Key(os.Getenv("GH_HOST"), repo, append([]string{binary}, args...))
+	var fingerprint string
+	if onGitHubCom() {
+		fingerprint = d.fingerprint(ctx)
+	}
+	// The fingerprint keeps one account's answers from another.
+	key := ghcache.Key(os.Getenv("GH_HOST"), repo, append([]string{binary, fingerprint}, args...))
 	saved, hit := d.cache.Load(key)
 
-	etags, current, ok := revalidate(ctx, d.capture, cmd.Checks(repo), saved, hit)
+	etags, current, ok := checkFreshness(ctx, d, fingerprint, cmd.Checks(repo), saved, hit)
 	if !ok {
 		return d.passthrough(ctx, args)
 	}

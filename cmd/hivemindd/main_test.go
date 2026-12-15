@@ -113,6 +113,22 @@ func TestServe_WritesPortFileAndShutsDownCleanly(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
+	// The gh check endpoint is mounted beside it. An Origin header is refused
+	// before the token or GitHub is touched.
+	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+port+"/gh/check", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", "http://evil.example")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /gh/check failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("POST /gh/check with Origin: %s, want 403", resp.Status)
+	}
+
 	cancel()
 	select {
 	case err := <-errc:

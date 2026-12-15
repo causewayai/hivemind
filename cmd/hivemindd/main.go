@@ -18,6 +18,7 @@ import (
 	"github.com/causewayai/hivemind/internal/cilog/retention"
 	"github.com/causewayai/hivemind/internal/config"
 	"github.com/causewayai/hivemind/internal/embedding"
+	"github.com/causewayai/hivemind/internal/ghcheck"
 	"github.com/causewayai/hivemind/internal/mcpserver"
 	"github.com/causewayai/hivemind/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -107,7 +108,11 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		})
 	}
 
-	srv := &http.Server{Handler: handler}
+	mux := http.NewServeMux()
+	mux.Handle(ghcheck.Endpoint, ghcheck.NewHandler(ghcheck.GHToken, ghcheck.NewClient()))
+	mux.Handle("/", handler)
+
+	srv := &http.Server{Handler: mux}
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
