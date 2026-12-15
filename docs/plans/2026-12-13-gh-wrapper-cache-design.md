@@ -88,7 +88,8 @@ The current `ci-logs` command breaks rules 2 and 3:
 Under this design each variant is its own entry, a hit returns the saved bytes,
 and empty output is not cached. A re-run changes the run resource, which
 forces a refetch. The summary and failure memory entries are still written for
-search. `hivemind ci-logs` stays as an alias.
+search. `hivemind ci-logs` stays for existing hooks and rules, but runs only
+`run view <id> --log|--log-failed`: an allow rule for it must not permit writes.
 
 ## Hook
 

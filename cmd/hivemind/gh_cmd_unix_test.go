@@ -300,3 +300,52 @@ func TestGHBinaryID(t *testing.T) {
 		t.Error("new path, same id")
 	}
 }
+
+func TestCILogs_RunsOnlyRunLogCommands(t *testing.T) {
+	isolateGH(t)
+	dir := t.TempDir()
+	t.Setenv("HIVEMIND_DATA_DIR", filepath.Join(dir, "hivemind.db"))
+	calls := filepath.Join(dir, "calls")
+	t.Setenv("FAKE_GH_CALLS", calls)
+	// Every call is logged. The api call fails, so an accepted command is not
+	// cached and no daemon or memory write is involved.
+	installFakeGH(t, `
+echo "$*" >> "$FAKE_GH_CALLS"
+case "$1" in auth|api) exit 1 ;; esac
+echo log
+`)
+	for _, args := range []string{
+		"ci-logs",
+		"ci-logs issue view 1 -R o/r",
+		"ci-logs issue close 1",
+		"ci-logs pr merge 1",
+		"ci-logs api repos/o/r",
+		"ci-logs api -X DELETE repos/o/r",
+		"ci-logs run rerun 42",
+		"ci-logs run delete 42",
+		"ci-logs run view 42",
+		"ci-logs run view 42 --web",
+		"ci-logs run view 42 --log --web",
+	} {
+		code, out, errOut := runCLI(t, cli(args))
+		if code != 2 || out != "" || !strings.Contains(errOut, "hivemind gh") {
+			t.Errorf("%q: code=%d stdout=%q stderr=%q", args, code, out, errOut)
+		}
+		if b, err := os.ReadFile(calls); !os.IsNotExist(err) {
+			t.Fatalf("%q ran gh: %q, %v", args, b, err)
+		}
+	}
+	for _, args := range []string{
+		"ci-logs run view 42 --log -R o/r",
+		"ci-logs run view --log-failed 42 --repo=o/r",
+	} {
+		code, out, errOut := runCLI(t, cli(args))
+		if code != 0 || out != "log\n" || errOut != "" {
+			t.Errorf("%q: code=%d stdout=%q stderr=%q", args, code, out, errOut)
+		}
+		b, err := os.ReadFile(calls)
+		if want := strings.TrimPrefix(args, "ci-logs ") + "\n"; err != nil || !strings.HasSuffix(string(b), want) {
+			t.Errorf("%q: gh calls = %q, %v", args, b, err)
+		}
+	}
+}

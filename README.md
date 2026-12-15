@@ -170,8 +170,10 @@ hivemind gh api "repos/OWNER/REPO/issues?state=open&labels=ready"
 hivemind gh run view <run-id> --log-failed -R owner/repo
 ```
 
-`hivemind ci-logs` remains as an alias for `hivemind gh`. A repeat
-`ci-logs run view` now prints the log itself, not a summary of it.
+`hivemind ci-logs` remains for existing hooks and rules, but only fetches run
+logs: `run view <run-id>` with `--log` or `--log-failed`, and optionally `-R`.
+Anything else exits 2 without running `gh`. A repeat `ci-logs run view` now
+prints the log itself, not a summary of it.
 
 ### What is cached
 
@@ -238,8 +240,8 @@ other harnesses, see
 
 **Check your permission rules:**
 
-- Do not allow `Bash(hivemind gh:*)` (or `Bash(hivemind ci-logs:*)`). Commands
-  that are not cached pass through, so it would also allow writes and deletes.
+- Do not allow `Bash(hivemind gh:*)`. Commands that are not cached pass
+  through, so it would also allow writes and deletes.
   Allow read forms only, such as `Bash(hivemind gh issue view:*)` and
   `Bash(hivemind gh run view:*)`. `hivemind gh api` can write too.
 - Deny and ask rules for `gh ...` will not match the rewritten

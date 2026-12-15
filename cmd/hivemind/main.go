@@ -7,6 +7,8 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/causewayai/hivemind/internal/ghcache"
 )
 
 var (
@@ -32,8 +34,8 @@ func dispatch(args []string) int {
 		return 0
 	case "gh":
 		return runGH(args[1:])
-	case "ci-logs": // alias kept for existing hooks and rules
-		return runGH(args[1:])
+	case "ci-logs": // kept for existing hooks and rules
+		return runCILogs(args[1:])
 	case "daemon":
 		return runDaemonCmd(args[1:])
 	case "hook":
@@ -46,6 +48,19 @@ func dispatch(args []string) int {
 		return 2
 	}
 }
+
+// runCILogs accepts only run log commands. Rules that allow `hivemind ci-logs`
+// were written when it could not write, so it must not pass other commands on.
+func runCILogs(args []string) int {
+	if cmd, ok := ghcache.Classify(args); !ok || cmd.Kind != ghcache.RunLog {
+		fmt.Fprintln(os.Stderr, ciLogsUsage)
+		return 2
+	}
+	return runGH(args)
+}
+
+const ciLogsUsage = `usage: hivemind ci-logs run view <run-id> --log|--log-failed [-R owner/repo]
+for other gh commands, use hivemind gh`
 
 const usage = `usage: hivemind <command> [args]
 

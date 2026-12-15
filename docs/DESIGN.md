@@ -120,7 +120,7 @@ The next issue hit on the same real-tag-push test (after the `zip` fix above): `
 
 ## `hivemind gh` — a revalidating cache
 
-`hivemind gh` (design: `docs/plans/2026-12-13-gh-wrapper-cache-design.md`) replaces the `ci-logs` front end described above; `ci-logs` is now an alias, and the hook rewrites to `hivemind gh`.
+`hivemind gh` (design: `docs/plans/2026-12-13-gh-wrapper-cache-design.md`) replaces the `ci-logs` front end described above; `ci-logs` now accepts only the run log commands (so that existing allow rules for it cannot permit writes), and the hook rewrites to `hivemind gh`.
 
 **Answers are revalidated, not expired.** An issue can change at any moment, so no lifetime is both useful and safe. A saved answer is used only when GitHub answers 304 to a conditional request for every REST path the command depends on. ETags are read before the real command runs, so a change in between causes a refetch next time. A 304 does not count against the rate limit, but each call still needs the network, and a miss costs the check plus the command.
 
