@@ -24,14 +24,24 @@ func Rewrite(cmd string) (string, bool) {
 }
 
 // splitSimple splits a single shell command into words. It refuses anything
-// that bash or zsh might do more with than remove quotes, so that the words are
-// the ones the command receives.
+// that bash or zsh might do more with than remove quotes and line continuations,
+// so that the words are the ones the command receives.
 func splitSimple(s string) ([]string, bool) {
 	var words []string
 	var cur strings.Builder
 	var quote, prev rune
-	inWord, closed := false, false
-	for _, r := range s {
+	inWord, closed, continued := false, false, false
+	for i, r := range s {
+		// The shell removes an unquoted backslash-newline before anything else,
+		// so it leaves the state as it was.
+		if continued {
+			continued = false
+			continue
+		}
+		if r == '\\' && quote == 0 && strings.HasPrefix(s[i+1:], "\n") {
+			continued = true
+			continue
+		}
 		// closed says the previous rune ended a single-quoted string.
 		afterQuote := closed
 		closed = false
@@ -62,7 +72,7 @@ func splitSimple(s string) ([]string, bool) {
 				inWord = false
 			}
 		// zsh replaces a leading "=name" with the path of that command.
-		case plain(r) && (r != '=' || inWord):
+		case plain(r) && (r != '=' || safeEquals(cur.String())):
 			cur.WriteRune(r)
 			inWord = true
 		default:
@@ -79,9 +89,16 @@ func splitSimple(s string) ([]string, bool) {
 	return words, true
 }
 
+// safeEquals reports whether an unquoted "=" may follow word. At the start of a
+// word, even after an empty quote pair, zsh replaces "=name" with the path of
+// that command. With MAGIC_EQUAL_SUBST it also does so after "=" or ":".
+func safeEquals(word string) bool {
+	return word != "" && !strings.HasSuffix(word, "=") && !strings.HasSuffix(word, ":")
+}
+
 // plain reports whether an unquoted r is ordinary text to the shell. It is a
 // list of what is allowed, so that globs, braces, tildes, comments, operators,
-// expansions and escapes are refused without naming each one.
+// expansions and other escapes are refused without naming each one.
 func plain(r rune) bool {
 	switch {
 	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':

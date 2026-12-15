@@ -14,6 +14,13 @@ func TestRewrite(t *testing.T) {
 		"gh api repos/o/r/issues --jq '.[]\n| .number'",
 		`gh api repos/o/r/issues --jq ''`,
 		"gh\tissue view 1",
+		// An = after other text in the word is not zsh's "=name".
+		`gh api repos/o/r --jq a''=ls`,
+		// The shell removes an unquoted backslash-newline.
+		"gh issue view 1 \\\n--comments",
+		"gh api repos/o/r/issues \\\n  --jq '.[] | select(.state == \"open\")\n| .number'",
+		"gh api \"repos/o/r/issues?labels=ready\" \\\n\t\\\n\t-q '.[].title'",
+		"gh api repos/o/\\\nr/issues",
 	}
 	for _, in := range yes {
 		if got, ok := Rewrite(in); !ok || got != "hivemind "+in {
@@ -65,7 +72,20 @@ func TestRewrite(t *testing.T) {
 		`gh api $"repos/o/r"`,
 		`gh api repos/o/r\ x`,
 		`gh api "repos/o/r\"; touch x; \""`,
-		"gh issue view 1 \\\n--comments",
+		// Backslash-newline joins the words, or is not one.
+		"gh issue view 1\\\n--comments",
+		"gh issue view 1 \\\r\n--comments",
+		"gh issue view 1 \\\n",
+		"gh api \\\n=ls",
+		"gh api repos/o/r --jq \"a\\\nb\"",
+		"gh api repos/o/r --jq 'a'\\\n'b'",
+		"gh api -X\\\nDELETE repos/o/r",
+		// An empty quote pair does not stop zsh's "=name".
+		`gh api ''=ls`,
+		`gh api repos/o/r --jq ""=ls`,
+		// With zsh's MAGIC_EQUAL_SUBST, "=name" also expands after = or :.
+		`gh api repos/o/r --jq==ls`,
+		`gh api repos/o/r --jq=a:=ls`,
 		// With zsh's RC_QUOTES, '' inside single quotes is a literal quote.
 		`gh api repos/o/r --jq 'a''b'`,
 		// Comments.
