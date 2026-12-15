@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -13,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,6 +34,32 @@ func installFakeGH(t *testing.T, script string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestMain lets a test run this binary as the hivemind CLI: pass-through
+// replaces the process, so it cannot be called from inside a test.
+func TestMain(m *testing.M) {
+	if os.Getenv("HIVEMIND_TEST_CLI") != "" {
+		os.Exit(dispatch(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+// cli is a hivemind command run in its own process.
+func cli(args string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], strings.Fields(args)...)
+	cmd.Env = append(os.Environ(), "HIVEMIND_TEST_CLI=1")
+	return cmd
+}
+
+func runCLI(t *testing.T, cmd *exec.Cmd) (int, string, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		t.Fatal(err)
+	}
+	return exitCode(cmd.ProcessState), out.String(), errOut.String()
 }
 
 // captureStd runs fn and returns what it wrote to the process's own streams.
@@ -79,8 +108,7 @@ printf 'a\r\nb\000c\377'
 printf 'note\n' >&2
 `)
 	for i := 0; i < 2; i++ {
-		var code int
-		out, errOut := captureStd(t, func() { code = dispatch(strings.Fields("gh issue view 44 -R o/r")) })
+		code, out, errOut := runCLI(t, cli("gh issue view 44 -R o/r"))
 		if code != 0 || out != "a\r\nb\x00c\xff" || errOut != "note\n" {
 			t.Fatalf("call %d: code=%d stdout=%q stderr=%q", i, code, out, errOut)
 		}
@@ -106,17 +134,58 @@ esac
 	if res, err := captureGH(ctx, "die"); err != nil || res.code != 143 {
 		t.Errorf("captureGH killed: code=%d err=%v", res.code, err)
 	}
-	for arg, want := range map[string]int{"x": 4, "die": 143} {
-		var code int
-		captureStd(t, func() { code = passthroughGH(ctx, []string{arg}) })
-		if code != want {
-			t.Errorf("passthroughGH(%s) = %d, want %d", arg, code, want)
-		}
-	}
-
 	t.Setenv("PATH", t.TempDir())
 	if _, err := captureGH(ctx, "x"); err == nil {
 		t.Error("captureGH with no gh: want an error")
+	}
+}
+
+func TestPassthrough(t *testing.T) {
+	isolateGH(t)
+	installFakeGH(t, `
+case "$3" in
+  wait) echo $$; exec sleep 5 ;;
+  die) kill -TERM $$ ;;
+  *) printf '%s\n' "$*"; cat; echo err >&2; exit 4 ;;
+esac
+`)
+	cmd := cli("gh issue edit 1")
+	cmd.Stdin = strings.NewReader("in\n")
+	if code, out, errOut := runCLI(t, cmd); code != 4 || out != "issue edit 1\nin\n" || errOut != "err\n" {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if code, _, _ := runCLI(t, cli("gh issue edit die")); code != 143 {
+		t.Errorf("killed gh: code=%d", code)
+	}
+
+	// gh takes over the process, so a signal sent to hivemind reaches it.
+	cmd = cli("gh issue edit wait")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(line), strconv.Itoa(cmd.Process.Pid); got != want {
+		t.Errorf("gh runs as pid %s, hivemind is %s", got, want)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if code := exitCode(cmd.ProcessState); code != 143 {
+		t.Errorf("after SIGTERM: code=%d", code)
+	}
+
+	cmd = cli("gh issue edit 1")
+	cmd.Env = append(cmd.Env, "PATH="+t.TempDir())
+	if code, out, errOut := runCLI(t, cmd); code != 127 || out != "" || !strings.HasPrefix(errOut, "hivemind: ") {
+		t.Errorf("no gh: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 }
 
@@ -129,13 +198,17 @@ func TestRecordRunInMemory_IsSilent(t *testing.T) {
 	version = "9.9.9"
 	defer func() { version = old }()
 
+	var recordErr error
 	record := func() {
-		recordRunInMemory(context.Background(), "o/r", "42", []byte("log"), filepath.Join(dir, "stdout.log"))
+		recordErr = recordRunInMemory(context.Background(), "o/r", "42", []byte("log"), filepath.Join(dir, "stdout.log"))
 	}
 
 	t.Setenv("HIVEMIND_DAEMON_BIN", filepath.Join(dir, "no-such-daemon"))
 	if out, errOut := captureStd(t, record); out != "" || errOut != "" {
 		t.Errorf("no daemon: stdout=%q stderr=%q", out, errOut)
+	}
+	if recordErr == nil {
+		t.Error("no daemon: want an error, so that it is tried again")
 	}
 
 	// An older daemon still takes writes; restarting it would print.
@@ -157,6 +230,9 @@ func TestRecordRunInMemory_IsSilent(t *testing.T) {
 	}
 	if out, errOut := captureStd(t, record); out != "" || errOut != "" {
 		t.Errorf("older daemon: stdout=%q stderr=%q", out, errOut)
+	}
+	if recordErr != nil {
+		t.Errorf("older daemon: %v", recordErr)
 	}
 	m, err := s.GetMemoryByExternalID(cilog.Source, cilog.RunExternalID("o/r", "42"), "user")
 	if err != nil || m == nil {

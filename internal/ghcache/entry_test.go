@@ -184,3 +184,33 @@ func TestCacheIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCacheRecorded(t *testing.T) {
+	c := Cache{Root: t.TempDir()}
+	if err := c.MarkRecorded("k"); err == nil {
+		t.Error("marked an entry that does not exist")
+	}
+	path, err := c.Save("k", Entry{Stdout: []byte("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.StdoutPath("k"); got != path {
+		t.Errorf("StdoutPath = %q, Save returned %q", got, path)
+	}
+	if c.Recorded("k") {
+		t.Error("new entry is already recorded")
+	}
+	if err := c.MarkRecorded("k"); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Recorded("k") {
+		t.Error("mark not seen")
+	}
+	// A refetched answer has not been recorded.
+	if _, err := c.Save("k", Entry{Stdout: []byte("y")}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Recorded("k") {
+		t.Error("mark survived a new save")
+	}
+}

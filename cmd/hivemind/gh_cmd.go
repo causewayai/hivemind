@@ -10,9 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,7 +25,7 @@ type ghDeps struct {
 	binary         func() (string, error) // identifies the gh that will run
 	capture        ghCapture
 	passthrough    func(ctx context.Context, args []string) int
-	record         func(ctx context.Context, repo, runID string, log []byte, logPath string)
+	record         func(ctx context.Context, repo, runID string, log []byte, logPath string) error
 }
 
 func runGH(args []string) int {
@@ -60,33 +59,6 @@ func ghBinaryID() (string, error) {
 	return fmt.Sprintf("%s %d %d", path, info.Size(), info.ModTime().UnixNano()), nil
 }
 
-var telemetryLogRE = regexp.MustCompile(`(?mi)^telemetry:[ \t]*["']?log\b`)
-
-// loggingTelemetry reports whether gh prints its telemetry to stderr. GH_TELEMETRY
-// takes precedence over the telemetry key of gh's config file.
-func loggingTelemetry() bool {
-	if v := os.Getenv("GH_TELEMETRY"); v != "" {
-		return strings.EqualFold(strings.TrimSpace(v), "log")
-	}
-	b, err := os.ReadFile(filepath.Join(ghConfigDir(), "config.yml"))
-	return err == nil && telemetryLogRE.Match(b)
-}
-
-// ghConfigDir is where gh looks for its configuration.
-func ghConfigDir() string {
-	if v := os.Getenv("GH_CONFIG_DIR"); v != "" {
-		return v
-	}
-	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" {
-		return filepath.Join(v, "gh")
-	}
-	if v := os.Getenv("AppData"); v != "" && runtime.GOOS == "windows" {
-		return filepath.Join(v, "GitHub CLI")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "gh")
-}
-
 // captureGH returns an error only if gh did not start, so that the caller may
 // then run it another way without running it twice.
 func captureGH(ctx context.Context, args ...string) (ghResult, error) {
@@ -108,36 +80,36 @@ func exitCode(ps *os.ProcessState) int {
 	return ps.ExitCode()
 }
 
-func passthroughGH(ctx context.Context, args []string) int {
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); cmd.ProcessState == nil {
-		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
-		return 127
-	}
-	return exitCode(cmd.ProcessState)
-}
-
 // recordTimeout bounds how long recording may delay the caller, whose output
 // has already been written.
 const recordTimeout = 30 * time.Second
 
-// recordRunInMemory is best effort: it must not change what the caller sees. It
-// uses ensureDaemon, not connectChecked, because restarting an older daemon
+// recordRunInMemory writes nothing to the caller's streams. It uses ensureDaemon, not connectChecked, because restarting an older daemon
 // prints to stdout and stderr, and an older daemon takes these writes anyway.
-func recordRunInMemory(ctx context.Context, repo, runID string, log []byte, logPath string) {
+func recordRunInMemory(ctx context.Context, repo, runID string, log []byte, logPath string) error {
 	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
 	gh := func(ctx context.Context, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, "gh", args...).Output()
 	}
 	sess, err := ensureDaemon(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sess.Close() }()
+	return recordRun(ctx, gh, sess, repo, runID, log, logPath)
+}
+
+// recordLog records the run log saved under key and marks the entry, so that a
+// failure is tried again on the next hit. It is best effort: it must not change
+// what the caller sees.
+func recordLog(ctx context.Context, d ghDeps, key, repo, runID string, log []byte) {
+	err := d.record(ctx, repo, runID, log, d.cache.StdoutPath(key))
 	if err == nil {
-		defer func() { _ = sess.Close() }()
-		err = recordRun(ctx, gh, sess, repo, runID, log, logPath)
+		err = d.cache.MarkRecorded(key)
 	}
 	if err != nil && os.Getenv("HIVEMIND_DEBUG") != "" {
-		fmt.Fprintf(os.Stderr, "hivemind: recording run: %v\n", err)
+		_, _ = fmt.Fprintf(d.stderr, "hivemind: recording run: %v\n", err)
 	}
 }
 
@@ -211,9 +183,11 @@ func repoOnDefaultHost(repoURL string) (string, bool) {
 
 func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 	cmd, ok := ghcache.Classify(args)
-	// Debug logs on stderr describe one run, so they cannot be replayed.
+	// Debug and telemetry logs on stderr describe one run, so they cannot be
+	// replayed.
 	debugging := os.Getenv("GH_DEBUG") != "" || os.Getenv("DEBUG") != ""
-	if !ok || d.tty || debugging || loggingTelemetry() {
+	telemetry := strings.EqualFold(strings.TrimSpace(os.Getenv("GH_TELEMETRY")), "log")
+	if !ok || d.tty || debugging || telemetry {
 		return d.passthrough(ctx, args)
 	}
 	binary, err := d.binary()
@@ -230,28 +204,16 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 	key := ghcache.Key(os.Getenv("GH_HOST"), repo, append([]string{binary}, args...))
 	saved, hit := d.cache.Load(key)
 
-	// ETags are read before the real command runs, so a change made in between
-	// causes a refetch next time.
-	etags := map[string]string{}
-	for _, c := range cmd.Checks(repo) {
-		old := saved.ETags[c.Path]
-		if c.SinglePage && !hit {
-			// A 304 carries no Link header. If anything earlier changed, force
-			// a 200 so that a newly added next page is visible.
-			old = ""
-		}
-		res, err := checkETag(ctx, d.capture, c.Path, old)
-		if err != nil || (c.SinglePage && res.hasNext) {
-			return d.passthrough(ctx, args)
-		}
-		if res.unchanged {
-			etags[c.Path] = old
-			continue
-		}
-		etags[c.Path], hit = res.etag, false
+	etags, current, ok := revalidate(ctx, d.capture, cmd.Checks(repo), saved, hit)
+	if !ok {
+		return d.passthrough(ctx, args)
 	}
-	if hit {
-		return emit(d, saved.Stdout, saved.Stderr, 0)
+	if current {
+		code := emit(d, saved.Stdout, saved.Stderr, 0)
+		if cmd.Kind == ghcache.RunLog && !d.cache.Recorded(key) {
+			recordLog(ctx, d, key, repo, cmd.Arg, saved.Stdout)
+		}
+		return code
 	}
 
 	res, err := d.capture(ctx, args...)
@@ -262,11 +224,72 @@ func runGHWith(ctx context.Context, d ghDeps, args []string) int {
 	if res.code != 0 || len(res.stdout) == 0 {
 		return code
 	}
-	path, err := d.cache.Save(key, ghcache.Entry{ETags: etags, Stdout: res.stdout, Stderr: res.stderr})
+	_, err = d.cache.Save(key, ghcache.Entry{ETags: etags, Stdout: res.stdout, Stderr: res.stderr})
 	if err == nil && cmd.Kind == ghcache.RunLog {
-		d.record(ctx, repo, cmd.Arg, res.stdout, path)
+		recordLog(ctx, d, key, repo, cmd.Arg, res.stdout)
 	}
 	return code
+}
+
+// revalidate asks GitHub about every check of a saved entry (hit says there is
+// one). It returns the ETags to save with a new answer, and whether the saved
+// one is current. ok is false if anything is doubtful.
+//
+// The first check, of the resource itself, runs alone and the rest then run
+// together. All of them have finished when it returns, and all start before the
+// real command, so a change made in between causes a refetch next time.
+func revalidate(ctx context.Context, run ghCapture, checks []ghcache.Check,
+	saved ghcache.Entry, hit bool) (etags map[string]string, current, ok bool) {
+	type answer struct {
+		etag      string
+		unchanged bool
+		ok        bool
+	}
+	ask := func(c ghcache.Check, changed bool) answer {
+		old := saved.ETags[c.Path]
+		if c.SinglePage && changed {
+			// A 304 carries no Link header. Once the answer is known to have
+			// changed, force a 200 so that a newly added next page is visible.
+			old = ""
+		}
+		res, err := checkETag(ctx, run, c.Path, old)
+		switch {
+		case err != nil || (c.SinglePage && res.hasNext):
+			return answer{}
+		case res.unchanged:
+			return answer{etag: old, unchanged: true, ok: true}
+		}
+		return answer{etag: res.etag, ok: true}
+	}
+
+	answers := make([]answer, len(checks))
+	answers[0] = ask(checks[0], !hit)
+	if !answers[0].ok {
+		return nil, false, false
+	}
+	// The later checks are lists belonging to the first resource, which changes
+	// when one of them gains an item. So its answer alone decides how they are
+	// asked.
+	changed := !hit || !answers[0].unchanged
+	var wg sync.WaitGroup
+	for i := 1; i < len(checks); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i] = ask(checks[i], changed)
+		}()
+	}
+	wg.Wait()
+
+	etags, current = map[string]string{}, hit
+	for i, a := range answers {
+		if !a.ok {
+			return nil, false, false
+		}
+		etags[checks[i].Path] = a.etag
+		current = current && a.unchanged
+	}
+	return etags, current, true
 }
 
 func emit(d ghDeps, stdout, stderr []byte, code int) int {

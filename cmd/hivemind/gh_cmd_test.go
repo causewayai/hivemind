@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/causewayai/hivemind/internal/ghcache"
 )
@@ -23,6 +26,8 @@ type fakeGH struct {
 	views        int
 	checked      []string
 	recorded     []string
+	recordErr    error
+	mu           sync.Mutex // the later checks run concurrently
 }
 
 // isolateGH clears the environment that changes what hivemind gh does.
@@ -31,7 +36,6 @@ func isolateGH(t *testing.T) {
 	for _, k := range []string{"GH_HOST", "GH_REPO", "GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE", "HIVEMIND_DEBUG", "GH_TELEMETRY"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 }
 
 func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
@@ -43,7 +47,9 @@ func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
 		binary: func() (string, error) { return f.binary, nil },
 		capture: func(_ context.Context, args ...string) (ghResult, error) {
 			if len(args) > 2 && args[0] == "api" && args[1] == "-i" {
+				f.mu.Lock()
 				f.checked = append(f.checked, args[2])
+				f.mu.Unlock()
 				switch {
 				case f.offline:
 					return ghResult{code: 1}, nil
@@ -60,8 +66,9 @@ func (f *fakeGH) deps(t *testing.T, stdout, stderr *bytes.Buffer) ghDeps {
 			return ghResult{stdout: []byte(f.out), stderr: []byte("note\n"), code: f.code}, nil
 		},
 		passthrough: func(context.Context, []string) int { f.passed++; return 0 },
-		record: func(_ context.Context, repo, runID string, _ []byte, _ string) {
+		record: func(_ context.Context, repo, runID string, _ []byte, _ string) error {
 			f.recorded = append(f.recorded, repo+"#"+runID)
+			return f.recordErr
 		},
 	}
 }
@@ -125,9 +132,6 @@ func TestGH_Passthrough(t *testing.T) {
 		{"GH_DEBUG", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GH_DEBUG", "api") }},
 		{"DEBUG", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("DEBUG", "1") }},
 		{"GH_TELEMETRY=log", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) { t.Setenv("GH_TELEMETRY", "LOG") }},
-		{"telemetry: log in gh config", "issue view 1 -R o/r", func(t *testing.T, _ *ghDeps, _ *fakeGH) {
-			writeGHConfig(t, "version: \"1\"\ntelemetry: log\n")
-		}},
 		{"gh cannot be identified", "issue view 1 -R o/r", func(_ *testing.T, d *ghDeps, _ *fakeGH) {
 			d.binary = func() (string, error) { return "", exec.ErrNotFound }
 		}},
@@ -261,31 +265,6 @@ func TestGH_RepoOnAnotherHostPassesThrough(t *testing.T) {
 	}
 }
 
-func writeGHConfig(t *testing.T, body string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(os.Getenv("GH_CONFIG_DIR"), "config.yml"), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// GH_TELEMETRY takes precedence over the config file, as in gh.
-func TestGH_TelemetryOffIsCached(t *testing.T) {
-	for name, c := range map[string]struct{ env, config string }{
-		"env overrides config": {"false", "telemetry: log\n"},
-		"enabled in config":    {"", "telemetry: enabled\n"},
-	} {
-		f := &fakeGH{etag: `"1"`, out: "x"}
-		var out, errOut bytes.Buffer
-		d := f.deps(t, &out, &errOut)
-		t.Setenv("GH_TELEMETRY", c.env)
-		writeGHConfig(t, c.config)
-		runGHWith(context.Background(), d, strings.Fields("issue view 1 -R o/r"))
-		if f.passed != 0 || f.real != 1 {
-			t.Errorf("%s: passed=%d real=%d", name, f.passed, f.real)
-		}
-	}
-}
-
 func TestGH_AnotherGHBinaryRefetches(t *testing.T) {
 	f := &fakeGH{etag: `"1"`, out: "old format\n", binary: "gh-1"}
 	var out, errOut bytes.Buffer
@@ -336,5 +315,183 @@ func TestGH_RepoMemoFollowsEffectiveRemotes(t *testing.T) {
 	view()
 	if f.views != 3 || f.checked[0] != "repos/q/r/issues/44" {
 		t.Fatalf("after set-default: views=%d checked=%v", f.views, f.checked)
+	}
+}
+
+func TestGH_FailedRecordIsRetried(t *testing.T) {
+	f := &fakeGH{etag: `"1"`, out: "build\tstep\tline\n", recordErr: errors.New("no daemon")}
+	var out, errOut bytes.Buffer
+	d := f.deps(t, &out, &errOut)
+	var logs, paths []string
+	record := d.record
+	d.record = func(ctx context.Context, repo, runID string, log []byte, logPath string) error {
+		logs, paths = append(logs, string(log)), append(paths, logPath)
+		return record(ctx, repo, runID, log, logPath)
+	}
+	view := func() {
+		t.Helper()
+		out.Reset()
+		errOut.Reset()
+		if code := runGHWith(context.Background(), d, strings.Fields("run view 7 --log -R o/r")); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if out.String() != f.out {
+			t.Fatalf("stdout = %q", out.String())
+		}
+	}
+
+	view() // miss, record fails
+	if errOut.String() != "note\n" {
+		t.Errorf("a failed record must be silent: stderr=%q", errOut.String())
+	}
+	t.Setenv("HIVEMIND_DEBUG", "1")
+	view() // hit, record fails again
+	if !strings.Contains(errOut.String(), "no daemon") {
+		t.Errorf("HIVEMIND_DEBUG: stderr=%q", errOut.String())
+	}
+	f.recordErr = nil
+	view() // hit, record succeeds
+	view() // hit, already recorded
+	if f.real != 1 || len(f.recorded) != 3 {
+		t.Fatalf("real=%d records=%d, want 1 and 3", f.real, len(f.recorded))
+	}
+	for i := range logs {
+		if logs[i] != f.out || paths[i] != paths[0] {
+			t.Errorf("record %d: log=%q path=%q", i, logs[i], paths[i])
+		}
+	}
+	if b, err := os.ReadFile(paths[0]); err != nil || string(b) != f.out {
+		t.Errorf("log_path holds %q, %v", b, err)
+	}
+}
+
+// The issue is checked alone, since its answer decides how the rest are asked.
+func TestGH_LaterChecksRunConcurrently(t *testing.T) {
+	f := &fakeGH{etag: `"1"`, out: "x\n"}
+	var out, errOut bytes.Buffer
+	d := f.deps(t, &out, &errOut)
+	check := d.capture
+	var (
+		mu       sync.Mutex
+		inFlight int
+		arrived  int
+		all      = make(chan struct{})
+	)
+	d.capture = func(ctx context.Context, args ...string) (ghResult, error) {
+		if args[0] != "api" {
+			return check(ctx, args...)
+		}
+		isIssue := strings.HasSuffix(args[2], "/issues/44")
+		mu.Lock()
+		if isIssue && inFlight != 0 {
+			t.Error("issue check overlaps another")
+		}
+		inFlight++
+		if !isIssue {
+			if arrived++; arrived == 3 {
+				close(all)
+			} else if inFlight == 1 && arrived > 1 {
+				t.Error("list checks run one at a time")
+			}
+		}
+		mu.Unlock()
+		if !isIssue {
+			select {
+			case <-all:
+			case <-time.After(2 * time.Second):
+				t.Errorf("%s: the other list checks never started", args[2])
+			}
+		}
+		defer func() {
+			mu.Lock()
+			inFlight--
+			mu.Unlock()
+		}()
+		return check(ctx, args...)
+	}
+	runGHWith(context.Background(), d, strings.Fields("issue view 44 -R o/r"))
+	if f.real != 1 || len(f.checked) != 4 {
+		t.Fatalf("real=%d checked=%v", f.real, f.checked)
+	}
+}
+
+// A check still running at pass-through would be left behind by the exec.
+func TestGH_AnyFailedCheckPassesThroughAfterAll(t *testing.T) {
+	const ok = "HTTP/2.0 200 OK\nEtag: \"1\"\n"
+	cases := []struct {
+		name, path, answer string
+		checks             int32
+	}{
+		{"issue", "/issues/44", "", 1},
+		{"blocked_by", "blocked_by", "", 4},
+		{"blocking", "blocking?", "HTTP/2.0 404 Not Found\n\n", 4},
+		{"sub_issues next page", "sub_issues", ok + "Link: <u>; rel=\"next\"\n\n[]", 4},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeGH{etag: `"1"`, out: "x\n"}
+			var out, errOut bytes.Buffer
+			d := f.deps(t, &out, &errOut)
+			var started, finished atomic.Int32
+			d.capture = func(_ context.Context, args ...string) (ghResult, error) {
+				if args[0] != "api" {
+					t.Errorf("ran %v", args)
+					return ghResult{}, nil
+				}
+				started.Add(1)
+				defer finished.Add(1)
+				if strings.Contains(args[2], c.path) {
+					return ghResult{stdout: []byte(c.answer)}, nil
+				}
+				time.Sleep(20 * time.Millisecond) // finish after the failure
+				return ghResult{stdout: []byte(ok + "\n{}")}, nil
+			}
+			d.passthrough = func(context.Context, []string) int {
+				f.passed++
+				if s, done := started.Load(), finished.Load(); s != c.checks || done != s {
+					t.Errorf("at pass-through: started=%d finished=%d, want %d", s, done, c.checks)
+				}
+				return 0
+			}
+			runGHWith(context.Background(), d, strings.Fields("issue view 44 -R o/r"))
+			if f.passed != 1 || out.Len() != 0 {
+				t.Errorf("passed=%d stdout=%q", f.passed, out.String())
+			}
+		})
+	}
+}
+
+func TestGH_ChangedIssueSendsNoETagForLists(t *testing.T) {
+	f := &fakeGH{etag: `"1"`, out: "x\n"}
+	var out, errOut bytes.Buffer
+	d := f.deps(t, &out, &errOut)
+	check := d.capture
+	var mu sync.Mutex
+	conditional := map[string]bool{}
+	d.capture = func(ctx context.Context, args ...string) (ghResult, error) {
+		if args[0] == "api" {
+			mu.Lock()
+			conditional[args[2]] = len(args) > 3
+			mu.Unlock()
+		}
+		return check(ctx, args...)
+	}
+	args := strings.Fields("issue view 44 -R o/r")
+	runGHWith(context.Background(), d, args)
+	runGHWith(context.Background(), d, args)
+	for path, sent := range conditional {
+		if !sent {
+			t.Errorf("unchanged: no ETag sent for %s", path)
+		}
+	}
+	f.etag = `"2"`
+	runGHWith(context.Background(), d, args)
+	for path, sent := range conditional {
+		if list := !strings.HasSuffix(path, "/issues/44"); sent == list {
+			t.Errorf("changed: ETag sent=%v for %s", sent, path)
+		}
+	}
+	if f.real != 2 || len(conditional) != 4 {
+		t.Fatalf("real=%d paths=%v", f.real, conditional)
 	}
 }

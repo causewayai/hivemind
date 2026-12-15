@@ -37,6 +37,8 @@ const (
 	stdoutName = "stdout.log"
 	stderrName = "stderr"
 	metaName   = "meta.json"
+	// recordedName marks an entry whose answer has been recorded elsewhere.
+	recordedName = "recorded"
 )
 
 // abandonedAge is how old a temp directory must be before Prune takes it to be
@@ -61,6 +63,20 @@ func sum(b []byte) string {
 func (c Cache) entriesDir() string    { return filepath.Join(c.Root, "entries") }
 func (c Cache) tmpDir() string        { return filepath.Join(c.Root, "tmp") }
 func (c Cache) dir(key string) string { return filepath.Join(c.entriesDir(), key) }
+
+// StdoutPath is where the saved stdout of key is.
+func (c Cache) StdoutPath(key string) string { return filepath.Join(c.dir(key), stdoutName) }
+
+// Recorded reports whether MarkRecorded was called since key was last saved.
+func (c Cache) Recorded(key string) bool {
+	_, err := os.Stat(filepath.Join(c.dir(key), recordedName))
+	return err == nil
+}
+
+// MarkRecorded marks the entry saved under key. Save clears the mark.
+func (c Cache) MarkRecorded(key string) error {
+	return os.WriteFile(filepath.Join(c.dir(key), recordedName), nil, 0o600)
+}
 
 // Load returns the saved entry. A part that is missing, unreadable or not the
 // one saved with the rest is a miss.
@@ -110,7 +126,7 @@ func (c Cache) Save(key string, e Entry) (string, error) {
 	if err := os.Rename(tmp, c.dir(key)); err != nil {
 		return "", err
 	}
-	return filepath.Join(c.dir(key), stdoutName), nil
+	return c.StdoutPath(key), nil
 }
 
 // Prune removes entries whose stdout the retention sweep has deleted, and temp
