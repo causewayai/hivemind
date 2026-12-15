@@ -140,7 +140,7 @@ Commands themselves still run through `gh`.
   daemon read it again, at most once every 5s. Requests that do fit never wait
   for that read.
 - **Accounts:** a second value derived from the key is part of the cache key, so
-  accounts never share answers. It never leaves the CLI.
+  on github.com accounts never share answers. It never leaves the CLI.
 - **Limits:** GET only; relative paths under `https://api.github.com/`;
   redirects are not followed. The `Host` header must name the loopback address,
   requests carrying an `Origin` header are rejected, and the daemon bounds the
