@@ -150,3 +150,14 @@ func TestSetupCursor(t *testing.T) {
 	wantAll(t, got[0], `"url": "http://127.0.0.1:8420/"`)
 	wantAll(t, got[1], `"version": 1`, `"sessionStart"`, "--format cursor")
 }
+
+func TestSetupAntigravity(t *testing.T) {
+	dir := filepath.Join(fakeHome(t), ".gemini")
+	got := setupTwice(t, "antigravity",
+		filepath.Join(dir, "config", "mcp_config.json"),
+		filepath.Join(dir, "GEMINI.md"),
+		filepath.Join(dir, "config", "hooks.json"))
+	wantAll(t, got[0], `"serverUrl": "http://127.0.0.1:8420/"`)
+	wantAll(t, got[1], rulesStart)
+	wantAll(t, got[2], `"hivemind"`, `"SessionStart"`, "--format antigravity")
+}

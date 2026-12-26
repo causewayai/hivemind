@@ -209,3 +209,34 @@ func cursorHarness() (harness, error) {
 		note: "Cursor keeps user rules in the app: paste the rules above into Customize → Rules",
 	}, nil
 }
+
+// addNamedHook adds the group "hivemind" to Antigravity's hooks file, unless
+// there is one.
+func addNamedHook(path string) error {
+	root, err := readConfig(path)
+	if err != nil {
+		return err
+	}
+	if _, ok := root["hivemind"]; ok {
+		return nil
+	}
+	root["hivemind"] = map[string]any{"SessionStart": []any{
+		map[string]any{"type": "command", "command": hookFor("antigravity"), "timeout": 30},
+	}}
+	return writeConfig(path, root)
+}
+
+func antigravityHarness() (harness, error) {
+	dir, err := configDir("", ".gemini")
+	if err != nil {
+		return harness{}, err
+	}
+	mcp := filepath.Join(dir, "config", "mcp_config.json")
+	hooks := filepath.Join(dir, "config", "hooks.json")
+	return harness{
+		configs:  []string{mcp, hooks},
+		register: registerJSON(mcp, map[string]any{"serverUrl": mcpURL()}),
+		rules:    filepath.Join(dir, "GEMINI.md"),
+		hook:     func() (string, error) { return hooks, addNamedHook(hooks) },
+	}, nil
+}

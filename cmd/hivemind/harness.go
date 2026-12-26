@@ -23,12 +23,13 @@ type harness struct {
 
 // harnesses finds each supported harness's files, by the name given to setup.
 var harnesses = map[string]func() (harness, error){
-	"cursor":   cursorHarness,
-	"opencode": openCodeHarness,
-	"gemini":   geminiHarness,
-	"codex":    codexHarness,
-	"claude":   claudeHarness,
-	"copilot":  copilotHarness,
+	"antigravity": antigravityHarness,
+	"cursor":      cursorHarness,
+	"opencode":    openCodeHarness,
+	"gemini":      geminiHarness,
+	"codex":       codexHarness,
+	"claude":      claudeHarness,
+	"copilot":     copilotHarness,
 }
 
 func claudeHarness() (harness, error) {
