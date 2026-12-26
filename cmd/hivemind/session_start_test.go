@@ -75,7 +75,7 @@ func TestHookSessionStart_ShowsOnlyThisProjectsNotes(t *testing.T) {
 
 	in, _ := json.Marshal(map[string]string{"cwd": cwd})
 	var out bytes.Buffer
-	if code := runHookSessionStart(bytes.NewReader(in), &out); code != 0 {
+	if code := runHookSessionStart(bytes.NewReader(in), &out, "claude-code"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	var reply struct {
@@ -100,7 +100,7 @@ func TestHookSessionStart_SilentWithoutDaemon(t *testing.T) {
 	t.Setenv("HIVEMIND_DATA_DIR", t.TempDir()+"/hivemind.db")
 	t.Setenv("HIVEMIND_DAEMON_BIN", "/does/not/exist")
 	var out bytes.Buffer
-	if code := runHookSessionStart(strings.NewReader("not json"), &out); code != 0 || out.Len() != 0 {
+	if code := runHookSessionStart(strings.NewReader("not json"), &out, "claude-code"); code != 0 || out.Len() != 0 {
 		t.Errorf("exit %d, output %q", code, out.String())
 	}
 }
@@ -135,10 +135,45 @@ func TestHookSessionStart_SaysSoWhenTheDaemonIsOld(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if code := runHookSessionStart(strings.NewReader(`{"cwd":"."}`), &out); code != 0 {
+	if code := runHookSessionStart(strings.NewReader(`{"cwd":"."}`), &out, "claude-code"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	if !strings.Contains(out.String(), "restart it") {
 		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestSessionStartReply(t *testing.T) {
+	for format, want := range map[string]string{
+		"claude-code": `{"hookSpecificOutput":{"additionalContext":"x","hookEventName":"SessionStart"}}`,
+		"codex":       `{"hookSpecificOutput":{"additionalContext":"x","hookEventName":"SessionStart"}}`,
+		"gemini-cli":  `{"hookSpecificOutput":{"additionalContext":"x","hookEventName":"SessionStart"}}`,
+		"copilot-cli": `{"additionalContext":"x"}`,
+		"cursor":      `{"additional_context":"x"}`,
+		"antigravity": `{"injectSteps":[{"systemMessage":{"systemMessage":"x"}}]}`,
+	} {
+		got, err := json.Marshal(sessionStartFormats[format]("x"))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: %s, %v", format, got, err)
+		}
+	}
+}
+
+func TestSessionStartDir(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"cwd":"/a"}`:               "/a",
+		`{"workspace_roots":["/b"]}`: "/b",
+		`{"workspacePaths":["/c"]}`:  "/c",
+		`not json`:                   ".",
+	} {
+		if got := sessionStartDir([]byte(in)); got != want {
+			t.Errorf("%s: %q", in, got)
+		}
+	}
+}
+
+func TestHookSessionStart_UnknownFormat(t *testing.T) {
+	if code := runHook([]string{"session-start", "--format", "nope"}); code != 1 {
+		t.Errorf("exit %d", code)
 	}
 }
