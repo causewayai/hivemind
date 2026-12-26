@@ -151,6 +151,29 @@ Stop the daemon with `Ctrl-C`, `kill` its process, or `hivemind daemon stop`.
 
 ## Connecting a harness
 
+### Claude Code
+
+```bash
+hivemind setup claude
+```
+
+This registers the MCP server for your user and adds a short section to
+`~/.claude/CLAUDE.md` (or `$CLAUDE_CONFIG_DIR`) saying when to search and save.
+It only changes the text between its own markers, so it is safe to run again.
+
+The daemon must be running when Claude Code connects:
+`hivemind daemon start`, or `brew services start hivemindd`. Claude Code asks
+before using the tools until you allow them.
+
+### Other harnesses
+
+1. Point the MCP client at the daemon, as below.
+2. Add to the harness's instructions file: search memory with `memory_query`
+   before a task, and save lasting facts with `memory_write`, `scope: "user"`
+   and the project name printed by `hivemind project`.
+
+### Any MCP client
+
 Point your MCP client at `http://127.0.0.1:8420/` using the Streamable HTTP
 transport. The daemon is **stateless** (no session cookies/headers to
 manage) — every tool call is a self-contained JSON-RPC request.
