@@ -58,7 +58,11 @@ There is no enforced type taxonomy. Content is freeform; structure comes from ta
 
 ### Scope Promotion
 
-Harnesses **cannot** promote a memory to a broader scope on their own. Promotion from session → user or user → team requires explicit human action via the CLI or web interface. This is a hard requirement and cannot be bypassed programmatically.
+Harnesses **cannot** promote a memory to a broader scope on their own. Promotion from session → user or user → team requires explicit human action via the CLI or web interface. This is not an MCP operation.
+
+In the **Local Edition**, a harness may also *write* a new memory straight to user scope. All of it belongs to one person on one machine, who reviews and deletes it with the CLI. In the **Cloud Edition**, sharing beyond the user (user → team, sub-team → parent) always requires an authenticated human action, and this cannot be bypassed programmatically.
+
+A harness with shell access on a Local Edition machine can run the CLI itself; the Local Edition does not authenticate callers.
 
 ---
 
@@ -68,9 +72,10 @@ Memory retrieval uses a hybrid model combining semantic search and structured fi
 
 - **Semantic search** — queries are converted to embeddings and matched against stored memory vectors
 - **Tag/namespace filtering** — results can be filtered by tags, scope, source, or source type before or after semantic ranking
-- Retrieval is **on-demand** — harnesses query when they need information; there is no automatic context injection at session start
+- Retrieval is **on-demand** — harnesses query when they need information. To make that dependable, a rules snippet says when to search and save, and where a harness has hooks, a short list of the project's memories is shown at session start. That list is size-capped, marked as reference data, shows each entry's source and leaves out `etl` entries
+- Keyword search is always available. Semantic search uses a local model (planned), so it needs no account
 
-Embedding generation is provider-agnostic. The system exposes a pluggable embedding interface; the specific model or provider is configured by the user or administrator. A connecting harness's own LLM/embedding endpoint is a valid plug-in target — the interface does not require a separately hosted embedding service, so a harness can supply embeddings via whatever model it already has credentials for.
+**Hivemind works with any MCP harness, with no extra account, subscription or API key.** The daemon therefore produces embeddings itself. It cannot rely on the harness for them: some models, Claude among them, offer no embedding model. The embedding interface stays pluggable, so a user or administrator may configure a hosted or self-run endpoint instead.
 
 ---
 
@@ -91,7 +96,7 @@ Two write paths are supported, both using the same API and schema:
 - Primary interface for AI harnesses
 - Exposes tools for: querying memory (read), writing memory (write), and listing available scopes
 - Harnesses have full CRUD on their own session scope
-- Harnesses have read-only access to user, team, and sub-team scopes
+- Harnesses may write to user scope in the Local Edition; in the Cloud Edition they have read-only access to user, team, and sub-team scopes
 - Promoting a memory to a broader scope is not an MCP operation — it is a human action
 - MCP tool definitions are identical between local and cloud editions; the endpoint is configurable
 
@@ -131,9 +136,9 @@ Two write paths are supported, both using the same API and schema:
 
 ### Human-in-the-Loop Sharing
 
-- Harnesses cannot share memory beyond their current scope
+- Harnesses cannot share memory beyond their current scope (Local Edition: writing `user` memory directly is allowed, as above)
 - Scope promotion requires an authenticated human action
-- This applies to: session → user, user → team, sub-team → parent team
+- This applies to: promoting session → user, and user → team, sub-team → parent team
 
 ### Intra-User Sharing (Cloud Edition)
 
@@ -168,7 +173,7 @@ Two write paths are supported, both using the same API and schema:
 | Vector/search store | sqlite-vec | Elasticsearch |
 | Authentication | None (OS user) | OAuth / SSO |
 | Distribution | Single binary | Service deployment |
-| Embedding provider | Pluggable (configurable, including the connecting harness's own LLM) | Pluggable (configurable, including the connecting harness's own LLM) |
+| Embedding provider | Built-in local model (planned); pluggable | Pluggable (configured by the administrator) |
 
 ---
 
