@@ -1,4 +1,4 @@
-.PHONY: build install test run lint check
+.PHONY: build install test run lint check vuln
 
 # The sqlite-vec-go-bindings cgo package #includes "sqlite3ext.h", which it
 # doesn't ship itself; it relies on that header being reachable on the C
@@ -53,3 +53,9 @@ lint:
 	golangci-lint run ./...
 
 check: lint test
+
+# Known vulnerabilities in the code paths this module uses, the Go standard
+# library's included. Needs the network.
+GOVULNCHECK_VERSION ?= v1.11.0
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...

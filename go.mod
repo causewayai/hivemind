@@ -1,6 +1,6 @@
 module github.com/causewayai/hivemind
 
-go 1.25.0
+go 1.26.12
 
 require (
 	github.com/asg017/sqlite-vec-go-bindings v0.0.1-alpha.36 // indirect

@@ -26,7 +26,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25'
+          go-version: stable
+          check-latest: true
 
       - name: Configure MinGW GCC (Windows only)
         if: runner.os == 'Windows'

@@ -34,7 +34,8 @@ Some of this is still being built: see the
 
 ## Requirements
 
-- Go 1.25+
+- Go 1.26.12 or later. An older Go downloads it on its own, unless
+  `GOTOOLCHAIN=local` is set
 - A C compiler (the SQLite and vector-search dependencies use cgo — on
   macOS, the Xcode Command Line Tools; on Linux, `gcc` or `clang`)
 
@@ -488,6 +489,7 @@ rm ~/.hivemind/hivemind.db ~/.hivemind/hivemind.db-wal ~/.hivemind/hivemind.db-s
 make test   # run the test suite
 make lint   # go vet + golangci-lint (naming, architecture, correctness checks)
 make check  # lint + test
+make vuln   # known vulnerabilities (govulncheck)
 ```
 
 `make test` includes an end-to-end test of the built binaries (`e2e/`). It does
