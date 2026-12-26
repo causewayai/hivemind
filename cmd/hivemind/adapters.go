@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // configDir is the directory named by env if that is set, or else under the
@@ -86,5 +90,61 @@ func copilotHarness() (harness, error) {
 				"type": "command", "bash": command, "powershell": command, "timeoutSec": 10,
 			})
 		},
+	}, nil
+}
+
+// runHarnessCLI runs a harness's command line; tests replace it.
+var runHarnessCLI = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+var (
+	ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	// listedName matches hivemind as a name in a list, not as part of a path.
+	listedName = regexp.MustCompile(`(?m)(^|\s)hivemind(\s|:|$)`)
+)
+
+// registerCLI adds the daemon with the harness's own command, unless its list of
+// servers names hivemind.
+func registerCLI(name string, add ...string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		byHand := name + " " + strings.Join(add, " ")
+		out, err := runHarnessCLI(ctx, name, "mcp", "list")
+		if err != nil {
+			return fmt.Errorf("could not list %s's MCP servers (%w); run: %s", name, err, byHand)
+		}
+		if listedName.Match(ansi.ReplaceAll(out, nil)) {
+			fmt.Printf("%s already has an MCP server named hivemind; left as it is\n", name)
+			return nil
+		}
+		if _, err := runHarnessCLI(ctx, name, add...); err != nil {
+			return fmt.Errorf("could not register the MCP server (%w); run: %s", err, byHand)
+		}
+		fmt.Printf("registered the hivemind MCP server with %s\n", name)
+		return nil
+	}
+}
+
+func codexHarness() (harness, error) {
+	dir, err := configDir("CODEX_HOME", ".codex")
+	if err != nil {
+		return harness{}, err
+	}
+	// Codex reads a non-empty override in place of AGENTS.md.
+	rules := filepath.Join(dir, "AGENTS.md")
+	override := filepath.Join(dir, "AGENTS.override.md")
+	if b, err := os.ReadFile(override); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		rules = override
+	}
+	hooks := filepath.Join(dir, "hooks.json")
+	return harness{
+		configs:  []string{hooks},
+		register: registerCLI("codex", "mcp", "add", "hivemind", "--url", mcpURL()),
+		rules:    rules,
+		hook: func() (string, error) {
+			_, err := installHook(hooks, "SessionStart", "", hookFor("codex"))
+			return hooks, err
+		},
+		note: "Codex skips a new hook until you trust it: start codex and run /hooks",
 	}, nil
 }

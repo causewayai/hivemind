@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,4 +67,46 @@ func TestSetupCopilot(t *testing.T) {
 	wantAll(t, got[1], rulesStart)
 	wantAll(t, got[2], `"version": 1`, `"sessionStart"`,
 		`"bash": "hivemind hook session-start --format copilot-cli"`, `"powershell"`)
+}
+
+// fakeCLI stands in for a harness's CLI, listing hivemind once it is added.
+func fakeCLI(t *testing.T) *[]string {
+	t.Helper()
+	var added []string
+	old := runHarnessCLI
+	t.Cleanup(func() { runHarnessCLI = old })
+	runHarnessCLI = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if args[1] == "list" {
+			if added == nil {
+				return []byte("No MCP servers. See ~/code/hivemind/README\n"), nil
+			}
+			return []byte("Name      Url\nhivemind  http://127.0.0.1:8420/\n"), nil
+		}
+		added = append(added, name+" "+strings.Join(args, " "))
+		return nil, nil
+	}
+	return &added
+}
+
+func TestSetupCodex(t *testing.T) {
+	dir := filepath.Join(fakeHome(t), ".codex")
+	added := fakeCLI(t)
+	got := setupTwice(t, "codex", filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "hooks.json"))
+	wantAll(t, got[0], rulesStart)
+	wantAll(t, got[1], `"SessionStart"`, "--format codex")
+	want := []string{"codex mcp add hivemind --url http://127.0.0.1:8420/"}
+	if !slices.Equal(*added, want) {
+		t.Errorf("calls = %q", *added)
+	}
+}
+
+func TestSetupCodex_UsesTheOverrideFile(t *testing.T) {
+	dir := filepath.Join(fakeHome(t), ".codex")
+	fakeCLI(t)
+	override := filepath.Join(dir, "AGENTS.override.md")
+	if err := writeFileAtomic(override, []byte("# mine\n")); err != nil {
+		t.Fatal(err)
+	}
+	got := setupTwice(t, "codex", override)
+	wantAll(t, got[0], "# mine", rulesStart)
 }

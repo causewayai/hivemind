@@ -210,9 +210,9 @@ Safe to run again. Files it changes are backed up first.`
 func fakeCLI(t *testing.T) *[]string {
 	t.Helper()
 	var added []string
-	old := runCLI
-	t.Cleanup(func() { runCLI = old })
-	runCLI = func(_ context.Context, name string, args ...string) ([]byte, error) {
+	old := runHarnessCLI
+	t.Cleanup(func() { runHarnessCLI = old })
+	runHarnessCLI = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if args[1] == "list" {
 			if added == nil {
 				return []byte("No MCP servers. See ~/code/hivemind/README\n"), nil
@@ -230,7 +230,7 @@ func TestSetupCodex(t *testing.T) {
 	added := fakeCLI(t)
 	got := setupTwice(t, "codex", filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "hooks.json"))
 	wantAll(t, got[0], rulesStart)
-	wantAll(t, got[1], `"SessionStart"`, `"startup|resume"`, "--format codex")
+	wantAll(t, got[1], `"SessionStart"`, "--format codex")
 	want := []string{"codex mcp add hivemind --url http://127.0.0.1:8420/"}
 	if !slices.Equal(*added, want) {
 		t.Errorf("calls = %q", *added)
@@ -254,8 +254,8 @@ Add `context` and `slices` to the test imports.
 **Implement** in `adapters.go` (adds imports `os/exec`, `regexp`, `strings`):
 
 ```go
-// runCLI runs a harness's command line; tests replace it.
-var runCLI = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+// runHarnessCLI runs a harness's command line; tests replace it.
+var runHarnessCLI = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).Output()
 }
 
@@ -270,7 +270,7 @@ var (
 func registerCLI(name string, add ...string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		byHand := name + " " + strings.Join(add, " ")
-		out, err := runCLI(ctx, name, "mcp", "list")
+		out, err := runHarnessCLI(ctx, name, "mcp", "list")
 		if err != nil {
 			return fmt.Errorf("could not list %s's MCP servers (%w); run: %s", name, err, byHand)
 		}
@@ -278,7 +278,7 @@ func registerCLI(name string, add ...string) func(context.Context) error {
 			fmt.Printf("%s already has an MCP server named hivemind; left as it is\n", name)
 			return nil
 		}
-		if _, err := runCLI(ctx, name, add...); err != nil {
+		if _, err := runHarnessCLI(ctx, name, add...); err != nil {
 			return fmt.Errorf("could not register the MCP server (%w); run: %s", err, byHand)
 		}
 		fmt.Printf("registered the hivemind MCP server with %s\n", name)
@@ -303,7 +303,7 @@ func codexHarness() (harness, error) {
 		register: registerCLI("codex", "mcp", "add", "hivemind", "--url", mcpURL()),
 		rules:    rules,
 		hook: func() (string, error) {
-			_, err := installHook(hooks, "SessionStart", "startup|resume", hookFor("codex"))
+			_, err := installHook(hooks, "SessionStart", "", hookFor("codex"))
 			return hooks, err
 		},
 		note: "Codex skips a new hook until you trust it: start codex and run /hooks",
