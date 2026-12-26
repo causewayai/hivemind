@@ -1,4 +1,4 @@
-.PHONY: build test run lint check
+.PHONY: build install test run lint check
 
 # The sqlite-vec-go-bindings cgo package #includes "sqlite3ext.h", which it
 # doesn't ship itself; it relies on that header being reachable on the C
@@ -23,6 +23,24 @@ export GOFLAGS := -tags=sqlite_fts5
 build:
 	CGO_ENABLED=1 go build -o bin/hivemindd ./cmd/hivemindd
 	CGO_ENABLED=1 go build -o bin/hivemind ./cmd/hivemind
+
+# Where `make install` puts the binaries; it should be on your PATH.
+BINDIR ?= $(HOME)/bin
+EXE := $(shell go env GOEXE)
+
+# Builds, swaps in the new binaries and restarts the daemon. A failed stop is
+# tolerated (a crashed daemon leaves a stale pid file), but a daemon that still
+# answers is not: it would go on running the old code.
+install: build
+	mkdir -p "$(BINDIR)"
+	-bin/hivemind daemon stop
+	@if bin/hivemind daemon status >/dev/null; then \
+		echo "a hivemindd is still running; stop it (a service: brew services stop hivemindd) and run make install again"; \
+		exit 1; \
+	fi
+	install -m 755 bin/hivemindd "$(BINDIR)/hivemindd$(EXE)"
+	install -m 755 bin/hivemind "$(BINDIR)/hivemind$(EXE)"
+	"$(BINDIR)/hivemind$(EXE)" daemon start
 
 test:
 	go test ./...

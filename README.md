@@ -107,6 +107,13 @@ make build
 ```
 
 This produces `hivemindd` and `hivemind` binaries in `bin/`.
+
+To install them and (re)start the daemon in one step:
+
+```bash
+make install                              # into ~/bin
+make install BINDIR="$HOME/.local/bin"    # or another folder on your PATH
+```
 There's no `go install` path yet since they aren't published to a module
 proxy-visible location — build from a local clone. Use `make`: a plain
 `go build` or `go test` also needs `-tags sqlite_fts5`, or the daemon stops
