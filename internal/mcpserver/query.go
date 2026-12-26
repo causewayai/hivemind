@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/causewayai/hivemind/internal/store"
+	"github.com/causewayai/hivemind/internal/textsafe"
 )
 
 // MemoryQueryInput is the memory_query tool's input schema. Read-only; never a
@@ -31,6 +32,22 @@ type MemoryQueryOutput struct {
 }
 
 func (s *Server) handleMemoryQuery(_ context.Context, in MemoryQueryInput) (*MemoryQueryOutput, error) {
+	out, err := s.query(in)
+	if err != nil {
+		return nil, err
+	}
+	// Every result leaves through here, so none carries text a person cannot see.
+	for _, e := range out.Results {
+		e.Content, e.Source = textsafe.Clean(e.Content), textsafe.Clean(e.Source)
+		e.Project, e.ExternalID = textsafe.Clean(e.Project), textsafe.Clean(e.ExternalID)
+		for i, t := range e.Tags {
+			e.Tags[i] = textsafe.Clean(t)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) query(in MemoryQueryInput) (*MemoryQueryOutput, error) {
 	if in.TopK <= 0 {
 		in.TopK = 10
 	}

@@ -83,6 +83,20 @@ linters:
             - pkg: github.com/causewayai/hivemind
               desc: "internal/project is linked into the cgo-free CLI and must not depend on any other package in this module"
 
+        memapi:
+          files:
+            - "**/internal/memapi/**"
+          deny:
+            - pkg: github.com/causewayai/hivemind
+              desc: "internal/memapi is linked into the cgo-free CLI and must not depend on any other package in this module"
+
+        textsafe:
+          files:
+            - "**/internal/textsafe/**"
+          deny:
+            - pkg: github.com/causewayai/hivemind
+              desc: "internal/textsafe is linked into the cgo-free CLI and must not depend on any other package in this module"
+
         # Service layer: may depend on the foundational packages above, but
         # not on the daemon entrypoint that wires it together.
         mcpserver:
@@ -104,6 +118,8 @@ linters:
               desc: "the hivemind client CLI must stay cgo-free: no internal/store (sqlite-vec cgo)"
             - pkg: github.com/causewayai/hivemind/internal/cilog/retention
               desc: "internal/cilog/retention pulls in internal/store; the CLI must not link it"
+            - pkg: github.com/causewayai/hivemind/internal/memadmin
+              desc: "memadmin reads the store; the CLI uses memapi"
             - pkg: github.com/causewayai/hivemind/internal/mcpserver
               desc: "the CLI speaks MCP to the daemon over HTTP; it does not embed the server"
 
