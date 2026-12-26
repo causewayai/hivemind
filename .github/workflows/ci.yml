@@ -84,3 +84,29 @@ jobs:
         # Also when the step above failed, so that one result does not hide the other.
         if: ${{ !cancelled() }}
         run: make secrets
+
+  # Merges a Dependabot pull request for minor or patch Go updates, once every
+  # job above has passed. Majors, and updates to Actions, wait for a person.
+  automerge:
+    needs: [test, checks]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Fails if anyone but Dependabot has committed to the branch.
+      - id: meta
+        uses: dependabot/fetch-metadata@v3
+
+      - name: Merge
+        if: >-
+          steps.meta.outputs.package-ecosystem == 'go_modules' &&
+          (steps.meta.outputs.update-type == 'version-update:semver-minor' ||
+          steps.meta.outputs.update-type == 'version-update:semver-patch')
+        # Only the commit that was tested.
+        run: gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
