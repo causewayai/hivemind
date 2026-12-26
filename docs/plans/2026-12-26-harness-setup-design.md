@@ -1,7 +1,6 @@
 # Set up hivemind in other harnesses (#62–#68)
 
-Status: design written 2026-12-26; no code yet. Next step is an implementation
-plan (the user has not yet explicitly approved starting).
+Status: approved 2026-12-26. Plan for #62: `2026-12-26-shared-setup.md`.
 
 ## Goal
 
