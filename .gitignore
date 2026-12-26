@@ -4,6 +4,8 @@
 /hivemind
 /hivemind.exe
 *.db
+# Databases written by earlier versions, which tests must keep opening.
+!/internal/store/testdata/*.db
 *.db-wal
 *.db-shm
 /.worktrees
