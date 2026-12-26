@@ -183,10 +183,30 @@ before using the tools until you allow them.
 
 ### Other harnesses
 
-1. Point the MCP client at the daemon, as below.
-2. Add to the harness's instructions file: search memory with `memory_query`
-   before a task, and save lasting facts with `memory_write`, `scope: "user"`
-   and the project name printed by `hivemind project`.
+```bash
+hivemind setup copilot   # or codex, gemini, opencode, cursor, antigravity
+```
+
+Each does what `setup claude` does, as far as the harness allows. Files it
+changes are backed up first.
+
+| Command | What it sets up | Limits |
+|---|---|---|
+| `setup copilot` | GitHub Copilot CLI, in `~/.copilot` (or `$COPILOT_HOME`) | |
+| `setup codex` | Codex CLI, in `~/.codex` (or `$CODEX_HOME`); needs `codex` on your `PATH` | Trust the new hook with `/hooks` |
+| `setup gemini` | Gemini CLI, in `~/.gemini` | For Code Assist and paid API or Vertex keys; others use Antigravity |
+| `setup opencode` | OpenCode; needs `opencode` on your `PATH` | No memories listed at session start. With no global `AGENTS.md`, the rules go in `~/.claude/CLAUDE.md`, which OpenCode reads then |
+| `setup cursor` | Cursor's desktop app, in `~/.cursor` | Paste the printed rules into Customize → Rules |
+| `setup antigravity` | Antigravity CLI, in `~/.gemini` | |
+
+These follow each vendor's documentation; only Claude Code has been run for
+real so far. The hooks call `hivemind` by name, so a harness started outside a
+shell needs it on its `PATH`.
+
+For any other harness, point its MCP client at the daemon, as below, and add to
+its instructions file: search memory with `memory_query` before a task, and save
+lasting facts with `memory_write`, `scope: "user"` and the project name printed
+by `hivemind project`.
 
 ### Any MCP client
 
