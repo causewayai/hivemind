@@ -1,9 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -59,23 +56,22 @@ func runHookInstall(args []string) int {
 // installHook adds a command hook for event to the settings file at path, unless
 // one with that command is there. It reports whether it changed the file.
 func installHook(path, event, matcher, command string) (bool, error) {
-	root := map[string]any{}
-	b, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+	root, err := readConfig(path)
+	if err != nil {
 		return false, err
-	default:
-		if err := json.Unmarshal(b, &root); err != nil {
-			return false, fmt.Errorf("%s is not valid JSON: %w", path, err)
-		}
 	}
-
+	hooks, err := member[map[string]any](root, "hooks")
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	existing, err := member[[]any](hooks, event)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
 	if hookInstalled(root, event, command) {
 		return false, nil
 	}
-	hooks, ok := root["hooks"].(map[string]any)
-	if !ok {
+	if hooks == nil {
 		hooks = map[string]any{}
 		root["hooks"] = hooks
 	}
@@ -85,18 +81,8 @@ func installHook(path, event, matcher, command string) (bool, error) {
 	if matcher != "" {
 		entry["matcher"] = matcher
 	}
-	existing, _ := hooks[event].([]any)
 	hooks[event] = append(existing, entry)
-
-	// Not MarshalIndent, which would rewrite "&&" in other hooks as \u0026.
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
-		return false, err
-	}
-	return true, backupAndWrite(path, out.Bytes())
+	return true, writeConfig(path, root)
 }
 
 func hookInstalled(root map[string]any, event, command string) bool {
