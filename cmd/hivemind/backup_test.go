@@ -104,3 +104,31 @@ func TestBackupAndWrite_NoBackupNoWrite(t *testing.T) {
 	}
 	wantFile(t, target, "old")
 }
+
+func TestSetup_BacksUpOnlyWhatItChanges(t *testing.T) {
+	fakeClaude(t)
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("HIVEMIND_DATA_DIR", filepath.Join(dir, "hivemind.db"))
+	rules := filepath.Join(dir, "CLAUDE.md")
+	settings := filepath.Join(dir, "settings.json")
+	for path, content := range map[string]string{rules: "# mine\n", settings: `{"model":"sonnet"}`} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 2 {
+		if code := runSetup([]string{"claude"}); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+	}
+
+	for path, content := range map[string]string{rules: "# mine\n", settings: `{"model":"sonnet"}`} {
+		got := backups(t, path)
+		if len(got) != 1 {
+			t.Fatalf("%s: backups = %v", path, got)
+		}
+		wantFile(t, got[0], content)
+	}
+}

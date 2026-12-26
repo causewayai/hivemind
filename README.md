@@ -169,6 +169,8 @@ This registers the MCP server for your user, adds a short section to
 `~/.claude/CLAUDE.md` (or `$CLAUDE_CONFIG_DIR`) saying when to search and save,
 and adds a `SessionStart` hook to `settings.json`. It only changes its own
 entries, so it is safe to run again; `settings.json` keys may be reordered.
+Before changing either file it saves the original beside it as
+`<file>.hivemind-<date>-<time>.bak` and prints a `diff` command to compare them.
 
 The hook starts the daemon if needed and lists up to 10 of this project's
 `user` memories (and global ones), newest first. Imported records such as CI
@@ -291,6 +293,7 @@ hivemind hook install
 registers a `PreToolUse` hook that rewrites a cacheable `gh ...` command to
 `hivemind gh ...`. It only rewrites a single plain command beginning with `gh`:
 no pipes, redirects, chaining, variables or leading assignments.
+An existing `settings.json` is backed up the same way first.
 `hivemind hook print` emits the settings snippet for manual installation. For
 other harnesses, see
 [`docs/ci-log-cache-rules.md`](docs/ci-log-cache-rules.md).
