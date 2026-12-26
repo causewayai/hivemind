@@ -4,6 +4,7 @@
 package memapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,22 @@ func (f Filter) Values() url.Values {
 // ErrOldDaemon means the daemon answering predates this API.
 var ErrOldDaemon = errors.New("the running hivemindd does not support memory commands; restart it (hivemind daemon stop, or your service manager)")
 
+// NewEntry is a memory added by the person. It is always user scope.
+type NewEntry struct {
+	Content string   `json:"content"`
+	Project string   `json:"project"`
+	Tags    []string `json:"tags"`
+}
+
+// TagEdit changes an entry's tags.
+type TagEdit struct {
+	Add    []string `json:"add"`
+	Remove []string `json:"remove"`
+}
+
+// MinChangeID is the shortest id prefix that may name an entry to change.
+const MinChangeID = 4
+
 // Client calls a daemon at Base, such as "http://127.0.0.1:8420".
 type Client struct{ Base string }
 
@@ -84,6 +101,43 @@ func (c Client) List(ctx context.Context, f Filter) ([]Entry, error) {
 func (c Client) Get(ctx context.Context, id string) (Entry, error) {
 	var out Entry
 	err := c.do(ctx, http.MethodGet, "/"+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
+// Add stores a new user-scope memory.
+func (c Client) Add(ctx context.Context, n NewEntry) (Entry, error) {
+	return c.send(ctx, http.MethodPost, "", n)
+}
+
+// Tag adds and removes tags.
+func (c Client) Tag(ctx context.Context, id string, add, remove []string) (Entry, error) {
+	return c.send(ctx, http.MethodPost, "/"+url.PathEscape(id)+"/tags", TagEdit{Add: add, Remove: remove})
+}
+
+// Promote moves a session memory to user scope.
+func (c Client) Promote(ctx context.Context, id string) (Entry, error) {
+	return c.send(ctx, http.MethodPost, "/"+url.PathEscape(id)+"/promote", nil)
+}
+
+// Delete removes a memory and returns what was removed.
+func (c Client) Delete(ctx context.Context, id string) (Entry, error) {
+	return c.send(ctx, http.MethodDelete, "/"+url.PathEscape(id), nil)
+}
+
+// send makes a changing request, whose reply is the entry concerned.
+func (c Client) send(ctx context.Context, method, suffix string, in any) (Entry, error) {
+	var (
+		out  Entry
+		body io.Reader
+	)
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return out, err
+		}
+		body = bytes.NewReader(b)
+	}
+	err := c.do(ctx, method, suffix, body, &out)
 	return out, err
 }
 

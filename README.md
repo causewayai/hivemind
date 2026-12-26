@@ -287,12 +287,16 @@ in [Configuration](#configuration), set in the daemon's environment. Age counts
 from when an answer was saved, not last read, and the cleanup runs only while
 the daemon does.
 
-## Browsing memory
+## Managing memory
 
 ```bash
 hivemind memory list --project .          # this repository's memories and global ones
 hivemind memory search release build      # keyword search
 hivemind memory show 271b53c5             # a unique start of the id is enough
+hivemind memory add "deploys go out on Friday" --project . --tag release
+hivemind memory tag 271b53c5 ci           # --remove takes the tag off
+hivemind memory promote 271b53c5          # session memory -> user memory
+hivemind memory delete 271b53c5           # permanent, no confirmation
 ```
 
 These commands show every session's memories, so they are not offered to
@@ -413,11 +417,10 @@ Takes no input. Returns the scopes available in this edition:
   concept of separate users in the Local Edition; anything at `user` scope
   is visible to any harness that queries it.
 
-**A harness cannot promote its own memory from `session` to `user` scope.**
-This is intentional (see `intent.md`'s "Core Principle") — that decision
-requires explicit human action, and the Local Edition doesn't yet have a
-command or UI to perform it. In practice, everything a harness writes today
-stays at `session` scope for the lifetime of that session.
+A harness cannot promote an existing `session` memory to `user` scope over MCP;
+`hivemind memory promote` does that. A harness can write new `user` memory
+directly, so review it with `hivemind memory list --scope user` and delete what
+should not be there.
 
 ## Search
 
@@ -459,8 +462,7 @@ for the implementation plan this daemon was built from.
 
 This is an early Local Edition MVP. Known gaps, in rough order of impact:
 
-- **No UI, and no way to change memory from the CLI** — no promoting, tagging
-  or deleting yet.
+- **No UI** — memory is managed from the CLI (see [Managing memory](#managing-memory)).
 - **No semantic search** — see [Search](#search) above.
 - **Not a fully static binary** — despite being one file, `hivemindd`
   still dynamically links the host's libc (a consequence of the cgo-based
