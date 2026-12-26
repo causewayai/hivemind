@@ -33,6 +33,11 @@ func Open(path string, dim int) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// One connection only. sqlite-vec leaves a statement of a vector write open,
+	// so the connection that ran it stays on an old snapshot: its next write
+	// fails with "database is locked" and its reads go stale. With one
+	// connection there is no other writer for it to fall behind.
+	db.SetMaxOpenConns(1)
 
 	if _, err := db.Exec(structuredSchema); err != nil {
 		_ = db.Close()
