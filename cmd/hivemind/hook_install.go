@@ -60,11 +60,7 @@ func runHookInstall(args []string) int {
 		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
 		return 1
 	}
-	if err := os.MkdirAll(filepath.Dir(*path), 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
-		return 1
-	}
-	if err := os.WriteFile(*path, append(out, '\n'), 0o644); err != nil {
+	if err := writeFileAtomic(*path, append(out, '\n')); err != nil {
 		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
 		return 1
 	}
