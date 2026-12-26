@@ -483,6 +483,11 @@ make lint   # go vet + golangci-lint (naming, architecture, correctness checks)
 make check  # lint + test
 ```
 
+`make test` includes an end-to-end test of the built binaries (`e2e/`). It does
+not involve a real agent. To check that Claude Code actually saves and recalls a
+memory, run `scripts/live-trial.sh` by hand. It spends Claude usage, so CI does
+not run it.
+
 See [`docs/DESIGN.md`](docs/DESIGN.md) for architecture notes, and
 [`docs/plans/2026-09-04-local-daemon.md`](docs/plans/2026-09-04-local-daemon.md)
 for the implementation plan this daemon was built from.
