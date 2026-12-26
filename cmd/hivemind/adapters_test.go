@@ -143,3 +143,10 @@ func TestSetupOpenCode_DoesNotHideClaudeInstructions(t *testing.T) {
 		t.Errorf("AGENTS.md was created: %v", err)
 	}
 }
+
+func TestSetupCursor(t *testing.T) {
+	dir := filepath.Join(fakeHome(t), ".cursor")
+	got := setupTwice(t, "cursor", filepath.Join(dir, "mcp.json"), filepath.Join(dir, "hooks.json"))
+	wantAll(t, got[0], `"url": "http://127.0.0.1:8420/"`)
+	wantAll(t, got[1], `"version": 1`, `"sessionStart"`, "--format cursor")
+}

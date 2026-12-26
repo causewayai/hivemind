@@ -191,3 +191,21 @@ func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+func cursorHarness() (harness, error) {
+	dir, err := configDir("", ".cursor")
+	if err != nil {
+		return harness{}, err
+	}
+	mcp := filepath.Join(dir, "mcp.json")
+	hooks := filepath.Join(dir, "hooks.json")
+	return harness{
+		configs:  []string{mcp, hooks},
+		register: registerJSON(mcp, map[string]any{"url": mcpURL()}),
+		hook: func() (string, error) {
+			return hooks, addListHook(hooks, "sessionStart", "command",
+				map[string]any{"command": hookFor("cursor")})
+		},
+		note: "Cursor keeps user rules in the app: paste the rules above into Customize → Rules",
+	}, nil
+}
