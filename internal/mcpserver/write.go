@@ -16,7 +16,7 @@ import (
 // Local Edition any local caller may already write any scope, so exposing
 // these here does not weaken a boundary that Local Edition enforces.
 type MemoryWriteInput struct {
-	SessionID  string    `json:"session_id" jsonschema:"the harness-generated session identifier; required when scope is session"`
+	SessionID  string    `json:"session_id,omitempty" jsonschema:"the harness-generated session identifier; required when scope is session"`
 	Content    string    `json:"content" jsonschema:"the memory content to store"`
 	Source     string    `json:"source" jsonschema:"identifier of the writer (harness name, or ETL source like github-actions)"`
 	Tags       []string  `json:"tags,omitempty" jsonschema:"optional labels for filtering"`
@@ -47,8 +47,11 @@ func (s *Server) handleMemoryWrite(ctx context.Context, in MemoryWriteInput) (*M
 		return nil, fmt.Errorf("invalid source_type %q: want harness or etl", sourceType)
 	}
 	sessionID := in.SessionID
-	if scope == "user" {
+	switch {
+	case scope == "user":
 		sessionID = "" // user-scope entries are not tied to a session
+	case sessionID == "":
+		return nil, fmt.Errorf("session_id is required when scope is session")
 	}
 
 	embVec := in.Embedding
