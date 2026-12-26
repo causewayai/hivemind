@@ -158,24 +158,27 @@ func TestFTS_FollowsInsertAndDelete(t *testing.T) {
 
 func TestOpen_BackfillsKeywordIndex(t *testing.T) {
 	path := t.TempDir() + "/old.db"
-	s, err := Open(path, 4)
+
+	// A database as written before the keyword index existed.
+	old, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Recreate a database from before the index existed.
-	if _, err := s.db.Exec(`DROP TRIGGER memory_fts_insert; DROP TRIGGER memory_fts_delete;
-		DROP TRIGGER memory_fts_update; DROP TABLE memory_fts`); err != nil {
+	if _, err := old.Exec(structuredSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateMemory(CreateMemoryInput{
-		Content: "an older memory", Scope: "user", Source: "t", SourceType: "harness",
-	}); err != nil {
+	if _, err := old.Exec(
+		`INSERT INTO memory_entries (id, content, scope, source, source_type, created_at, updated_at)
+		 VALUES ('a', 'an older memory', 'user', 't', 'harness', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+	); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.Close()
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	for range 2 { // the second open must not index the row twice
-		s, err = Open(path, 4)
+		s, err := Open(path, 4)
 		if err != nil {
 			t.Fatal(err)
 		}
