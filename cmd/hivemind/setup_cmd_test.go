@@ -160,3 +160,22 @@ func TestMemoryRules_NameNoSingleHarnessAsSource(t *testing.T) {
 		}
 	}
 }
+
+func TestSetup_ChangesNothingIfAConfigIsUnreadable(t *testing.T) {
+	added := fakeClaude(t)
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("HIVEMIND_DATA_DIR", filepath.Join(dir, "hivemind.db"))
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := runSetup([]string{"claude"}); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("CLAUDE.md was touched: %v", err)
+	}
+	if len(*added) != 0 {
+		t.Errorf("claude calls = %q", *added)
+	}
+}
