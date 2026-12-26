@@ -148,3 +148,20 @@ func codexHarness() (harness, error) {
 		note: "Codex skips a new hook until you trust it: start codex and run /hooks",
 	}, nil
 }
+
+func geminiHarness() (harness, error) {
+	dir, err := configDir("", ".gemini")
+	if err != nil {
+		return harness{}, err
+	}
+	settings := filepath.Join(dir, "settings.json")
+	return harness{
+		configs:  []string{settings},
+		register: registerJSON(settings, map[string]any{"httpUrl": mcpURL()}),
+		rules:    filepath.Join(dir, "GEMINI.md"),
+		hook: func() (string, error) {
+			_, err := installHook(settings, "SessionStart", "", hookFor("gemini-cli"))
+			return settings, err
+		},
+	}, nil
+}

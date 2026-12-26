@@ -110,3 +110,10 @@ func TestSetupCodex_UsesTheOverrideFile(t *testing.T) {
 	got := setupTwice(t, "codex", override)
 	wantAll(t, got[0], "# mine", rulesStart)
 }
+
+func TestSetupGemini(t *testing.T) {
+	dir := filepath.Join(fakeHome(t), ".gemini")
+	got := setupTwice(t, "gemini", filepath.Join(dir, "settings.json"), filepath.Join(dir, "GEMINI.md"))
+	wantAll(t, got[0], `"httpUrl": "http://127.0.0.1:8420/"`, `"SessionStart"`, "--format gemini-cli")
+	wantAll(t, got[1], rulesStart)
+}
