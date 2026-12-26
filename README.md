@@ -299,7 +299,7 @@ a harness cannot promote a memory to a broader scope after the fact (see
 
 | Field | Required | Description |
 |---|---|---|
-| `session_id` | yes | Your harness session's identifier (ignored when `scope` is `user`) |
+| `session_id` | for `session` scope | Your harness session's identifier (not needed when `scope` is `user`) |
 | `content` | yes | The freeform text to remember |
 | `source` | yes | An identifier for the writer (harness name, or an ETL source like `"github-actions"`) |
 | `tags` | no | Labels for later filtering |
@@ -368,22 +368,19 @@ above:
 ```json
 {
   "results": [{
-    "ID": "271b53c5-5b6c-4fdb-af8d-57bafc14fac1",
-    "Content": "the build is broken on main",
-    "Scope": "session",
-    "SessionID": "sess-demo",
-    "Source": "claude-code",
-    "SourceType": "harness",
-    "ExternalID": "",
-    "Tags": ["ci", "urgent"],
-    "CreatedAt": "2026-09-05T11:58:53Z",
-    "UpdatedAt": "2026-09-05T11:58:53Z"
+    "id": "271b53c5-5b6c-4fdb-af8d-57bafc14fac1",
+    "content": "the build is broken on main",
+    "scope": "session",
+    "session_id": "sess-demo",
+    "source": "claude-code",
+    "source_type": "harness",
+    "external_id": "",
+    "tags": ["ci", "urgent"],
+    "created_at": "2026-09-05T11:58:53Z",
+    "updated_at": "2026-09-05T11:58:53Z"
   }]
 }
 ```
-
-(Result field names are capitalized as shown — this is a known rough edge,
-not a typo; see [Limitations](#limitations).)
 
 ### `list_scopes`
 
@@ -451,9 +448,6 @@ This is an early Local Edition MVP. Known gaps, in rough order of impact:
   `user` scope, browse/edit/delete entries, or manage tags. Reading and writing
   memory means talking MCP directly.
 - **No semantic search** — see [Search](#search) above.
-- **Result JSON uses Go's default field casing** (`ID`, `SessionID`, ...)
-  rather than `snake_case` — a client consuming `memory_query` results
-  needs to account for this until it's normalized.
 - **Not a fully static binary** — despite being one file, `hivemindd`
   still dynamically links the host's libc (a consequence of the cgo-based
   SQLite/vector-search dependencies). A Linux build isn't guaranteed to run

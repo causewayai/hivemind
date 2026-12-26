@@ -11,16 +11,16 @@ import (
 
 // MemoryEntry is a single stored memory, along with its tags.
 type MemoryEntry struct {
-	ID         string
-	Content    string
-	Scope      string
-	SessionID  string
-	Source     string
-	SourceType string
-	ExternalID string
-	Tags       []string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID         string    `json:"id"`
+	Content    string    `json:"content"`
+	Scope      string    `json:"scope"`
+	SessionID  string    `json:"session_id"`
+	Source     string    `json:"source"`
+	SourceType string    `json:"source_type"`
+	ExternalID string    `json:"external_id"`
+	Tags       []string  `json:"tags"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // CreateMemoryInput are the fields needed to persist a new MemoryEntry.
