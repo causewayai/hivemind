@@ -66,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the secret scan reads the whole history
 
       - uses: actions/setup-go@v5
         with:
@@ -77,3 +79,8 @@ jobs:
 
       - name: Vulnerabilities (govulncheck)
         run: make vuln
+
+      - name: Secrets (betterleaks)
+        # Also when the step above failed, so that one result does not hide the other.
+        if: ${{ !cancelled() }}
+        run: make secrets

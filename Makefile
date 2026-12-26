@@ -1,4 +1,4 @@
-.PHONY: build install test run lint check vuln
+.PHONY: build install test run lint check vuln secrets hooks
 
 # The sqlite-vec-go-bindings cgo package #includes "sqlite3ext.h", which it
 # doesn't ship itself; it relies on that header being reachable on the C
@@ -59,3 +59,16 @@ check: lint test
 GOVULNCHECK_VERSION ?= v1.11.0
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Scans the history of the current branch for secrets.
+secrets:
+	scripts/betterleaks.sh git . --ignore-file .betterleaksignore --redact=100 --no-banner
+
+# Adds the pre-commit secret scan, leaving other hooks alone.
+hooks:
+	@hook="$$(git rev-parse --git-path hooks)/pre-commit"; \
+	if [ -e "$$hook" ] && ! cmp -s scripts/pre-commit "$$hook"; then \
+		echo "$$hook exists and differs; add the lines of scripts/pre-commit to it yourself"; exit 1; \
+	fi; \
+	mkdir -p "$$(dirname "$$hook")" && install -m 755 scripts/pre-commit "$$hook" && echo "installed $$hook"
+	scripts/betterleaks.sh version
