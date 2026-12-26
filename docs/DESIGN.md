@@ -130,3 +130,16 @@ The next issue hit on the same real-tag-push test (after the `zip` fix above): `
 
 **The daemon only checks.** `hivemindd` answers `/gh/check` to reuse connections to GitHub; commands still run through `gh`. See the design's addendum for the token and signing rules.
 
+
+---
+
+## Keyword search replaced vector search in `memory_query`
+
+The hash embedding was not semantic, so free-text queries only found
+near-identical text. `memory_query` now searches an FTS5 index (`memory_fts`)
+that triggers keep in step with `memory_entries`, filled for older rows when the
+database is opened. `memory_write` still stores vectors and `Store.Query` still
+searches them, both unused until semantic search (#20) re-indexes.
+
+FTS5 needs the `sqlite_fts5` build tag. Once a database has the triggers, an
+older `hivemindd` without FTS5 can no longer write to it.
