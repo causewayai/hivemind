@@ -17,14 +17,14 @@
 export CGO_CFLAGS := -I$(subst \,/,$(shell go list -m -f '{{.Dir}}' github.com/mattn/go-sqlite3))
 
 build:
-	CGO_ENABLED=1 go build -o hivemindd ./cmd/hivemindd
-	CGO_ENABLED=1 go build -o hivemind ./cmd/hivemind
+	CGO_ENABLED=1 go build -o bin/hivemindd ./cmd/hivemindd
+	CGO_ENABLED=1 go build -o bin/hivemind ./cmd/hivemind
 
 test:
 	go test ./...
 
 run: build
-	./hivemindd
+	./bin/hivemindd
 
 lint:
 	go vet ./...
