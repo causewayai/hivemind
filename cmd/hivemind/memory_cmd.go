@@ -20,6 +20,10 @@ const memoryUsage = `usage: hivemind memory <command> [flags]
   list                 newest memories first
   search <words>       keyword search
   show <id>            one memory in full (a unique start of the id is enough)
+  add <text>           save a user memory (--project, --tag)
+  tag <id> <tag>...    add tags (--remove takes them off)
+  promote <id>         move a session memory to user memory
+  delete <id>...       remove memories for good
 
 flags for list and search:
   --project <name|.>   that project's memories and global ones (. = this directory)
@@ -79,6 +83,7 @@ func runMemory(args []string) int {
 	fs.IntVar(&f.Limit, "limit", 0, "")
 	fs.Var(&tags, "tag", "")
 	asJSON := fs.Bool("json", false, "")
+	remove := fs.Bool("remove", false, "")
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, memoryUsage) }
 	rest, err := parseArgs(fs, args[1:])
 	if err != nil {
@@ -117,6 +122,44 @@ func runMemory(args []string) int {
 			}
 			return writeEntryText(os.Stdout, e)
 		}
+	case verb == "add" && len(rest) > 0:
+		run = func(c memapi.Client) error {
+			e, err := c.Add(ctx, memapi.NewEntry{Content: strings.Join(rest, " "), Project: f.Project, Tags: f.Tags})
+			return report("added", e, err)
+		}
+	case verb == "tag" && len(rest) > 1:
+		run = func(c memapi.Client) error {
+			add, drop := rest[1:], []string(nil)
+			if *remove {
+				add, drop = nil, add
+			}
+			e, err := c.Tag(ctx, rest[0], add, drop)
+			return report("tagged", e, err)
+		}
+	case verb == "promote" && len(rest) == 1:
+		run = func(c memapi.Client) error {
+			e, err := c.Promote(ctx, rest[0])
+			return report("promoted", e, err)
+		}
+	case verb == "delete" && len(rest) > 0:
+		run = func(c memapi.Client) error {
+			// Look every id up first, so that a mistake in one deletes nothing.
+			for _, id := range rest {
+				if len(id) < memapi.MinChangeID {
+					return fmt.Errorf("%q: give at least %d characters of the id", id, memapi.MinChangeID)
+				}
+				if _, err := c.Get(ctx, id); err != nil {
+					return fmt.Errorf("%q: %w", id, err)
+				}
+			}
+			for _, id := range rest {
+				e, err := c.Delete(ctx, id)
+				if err := report("deleted", e, err); err != nil {
+					return fmt.Errorf("%q: %w", id, err)
+				}
+			}
+			return nil
+		}
 	default:
 		fmt.Fprintln(os.Stderr, memoryUsage)
 		return 2
@@ -131,6 +174,15 @@ func runMemory(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// report says which entry a change applied to.
+func report(done string, e memapi.Entry, err error) error {
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s %s  %s\n", done, shortID(e.ID), oneLine(e.Content, 60))
+	return nil
 }
 
 func writeJSON(w io.Writer, v any) error {
