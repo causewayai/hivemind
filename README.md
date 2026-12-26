@@ -89,7 +89,7 @@ cd hivemind
 make build
 ```
 
-This produces `hivemindd` and `hivemind` binaries in the repository root.
+This produces `hivemindd` and `hivemind` binaries in `bin/`.
 There's no `go install` path yet since they aren't published to a module
 proxy-visible location — build from a local clone.
 
@@ -98,7 +98,7 @@ proxy-visible location — build from a local clone.
 ```bash
 make run
 # or, directly:
-./hivemindd
+./bin/hivemindd
 ```
 
 By default, `hivemindd` listens on `127.0.0.1:8420` **only** — it never
@@ -124,7 +124,7 @@ Example, running on a custom port with an isolated data file (useful for
 trying things out without touching your real data):
 
 ```bash
-HIVEMIND_PORT=9000 HIVEMIND_DATA_DIR=/tmp/hivemind-test.db ./hivemindd
+HIVEMIND_PORT=9000 HIVEMIND_DATA_DIR=/tmp/hivemind-test.db ./bin/hivemindd
 ```
 
 Stop the daemon with `Ctrl-C`, `kill` its process, or `hivemind daemon stop`.
