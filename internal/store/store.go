@@ -42,6 +42,10 @@ func Open(path string, dim int) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(keywordSchema); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	return &Store{db: db, dim: dim}, nil
 }
