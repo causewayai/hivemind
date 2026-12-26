@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -42,10 +43,13 @@ func runDaemonCmd(args []string) int {
 	}
 }
 
-func stopDaemon() int {
+func stopDaemon() int { return stopDaemonTo(os.Stdout) }
+
+// stopDaemonTo stops the daemon, reporting success to out.
+func stopDaemonTo(out io.Writer) int {
 	b, err := os.ReadFile(pidFilePath())
 	if err != nil {
-		fmt.Println("not running")
+		_, _ = fmt.Fprintln(out, "not running")
 		return 0
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
@@ -69,7 +73,7 @@ func stopDaemon() int {
 	}
 	for i := 0; i < 50; i++ {
 		if daemonStopped() {
-			fmt.Println("stopped")
+			_, _ = fmt.Fprintln(out, "stopped")
 			return 0
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -11,12 +11,14 @@ import (
 
 func runHook(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: hivemind hook <claude|install|print>")
+		fmt.Fprintln(os.Stderr, "usage: hivemind hook <claude|session-start|install|print>")
 		return 2
 	}
 	switch args[0] {
 	case "claude":
 		return runHookClaude(os.Stdin, os.Stdout)
+	case "session-start":
+		return runHookSessionStart(os.Stdin, os.Stdout)
 	case "install":
 		return runHookInstall(args[1:])
 	case "print":

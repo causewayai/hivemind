@@ -16,6 +16,7 @@ type SearchInput struct {
 	Tags        []string
 	Source      string
 	Project     string // that project's entries plus those for all projects
+	SourceType  string
 	TopK        int
 }
 
@@ -73,6 +74,10 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 	if q.Source != "" {
 		query += " AND e.source = ?"
 		args = append(args, q.Source)
+	}
+	if q.SourceType != "" {
+		query += " AND e.source_type = ?"
+		args = append(args, q.SourceType)
 	}
 	if q.Project != "" {
 		query += " AND " + projectClause

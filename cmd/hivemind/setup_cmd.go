@@ -13,8 +13,8 @@ import (
 )
 
 const setupUsage = `usage: hivemind setup claude
-connects Claude Code to hivemind: registers the MCP server for your user and
-adds memory rules to CLAUDE.md. Safe to run again. CLAUDE_CONFIG_DIR is
+connects Claude Code to hivemind: registers the MCP server for your user,
+adds memory rules to CLAUDE.md and a session start hook to settings.json. Safe to run again. CLAUDE_CONFIG_DIR is
 honored, as Claude Code honors it.`
 
 const (
@@ -72,6 +72,13 @@ func runSetup(args []string) int {
 		return 1
 	}
 	fmt.Printf("memory rules are in %s\n", rules)
+
+	settings := filepath.Join(dir, "settings.json")
+	if _, err := installHook(settings, "SessionStart", "", sessionStartCommand); err != nil {
+		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
+		return 1
+	}
+	fmt.Printf("the session start hook is in %s\n", settings)
 	return code
 }
 

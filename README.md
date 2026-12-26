@@ -157,12 +157,18 @@ Stop the daemon with `Ctrl-C`, `kill` its process, or `hivemind daemon stop`.
 hivemind setup claude
 ```
 
-This registers the MCP server for your user and adds a short section to
-`~/.claude/CLAUDE.md` (or `$CLAUDE_CONFIG_DIR`) saying when to search and save.
-It only changes the text between its own markers, so it is safe to run again.
+This registers the MCP server for your user, adds a short section to
+`~/.claude/CLAUDE.md` (or `$CLAUDE_CONFIG_DIR`) saying when to search and save,
+and adds a `SessionStart` hook to `settings.json`. It only changes its own
+entries, so it is safe to run again; `settings.json` keys may be reordered.
 
-The daemon must be running when Claude Code connects:
-`hivemind daemon start`, or `brew services start hivemindd`. Claude Code asks
+The hook starts the daemon if needed and lists up to 10 of this project's
+`user` memories (and global ones), newest first. Imported records such as CI
+logs are left out. Any connected harness can write a memory that later sessions
+see this way, so the list is marked as reference data and shows each source.
+
+The daemon should be running when Claude Code connects:
+`brew services start hivemindd` keeps it up. Claude Code asks
 before using the tools until you allow them.
 
 ### Other harnesses

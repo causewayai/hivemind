@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -41,60 +43,74 @@ func runHookInstall(args []string) int {
 		return 1
 	}
 
-	root := map[string]any{}
-	if b, err := os.ReadFile(*path); err == nil {
-		if err := json.Unmarshal(b, &root); err != nil {
-			fmt.Fprintf(os.Stderr, "hivemind: %s is not valid JSON: %v\n", *path, err)
-			return 1
-		}
-	}
-
-	if hookAlreadyInstalled(root) {
+	added, err := installHook(*path, "PreToolUse", "Bash", hookCommand)
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
+		return 1
+	case added:
+		fmt.Printf("installed hivemind PreToolUse hook into %s\n", *path)
+	default:
 		fmt.Printf("hivemind hook already present in %s\n", *path)
-		return 0
 	}
-	insertHook(root)
-
-	out, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
-		return 1
-	}
-	if err := writeFileAtomic(*path, append(out, '\n')); err != nil {
-		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
-		return 1
-	}
-	fmt.Printf("installed hivemind PreToolUse hook into %s\n", *path)
 	return 0
 }
 
-func hookAlreadyInstalled(root map[string]any) bool {
-	hooks, _ := root["hooks"].(map[string]any)
-	pre, _ := hooks["PreToolUse"].([]any)
-	for _, e := range pre {
-		em, _ := e.(map[string]any)
-		hs, _ := em["hooks"].([]any)
-		for _, h := range hs {
-			hm, _ := h.(map[string]any)
-			if hm["command"] == hookCommand {
-				return true
-			}
+// installHook adds a command hook for event to the settings file at path, unless
+// one with that command is there. It reports whether it changed the file.
+func installHook(path, event, matcher, command string) (bool, error) {
+	root := map[string]any{}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return false, err
+	default:
+		if err := json.Unmarshal(b, &root); err != nil {
+			return false, fmt.Errorf("%s is not valid JSON: %w", path, err)
 		}
 	}
-	return false
-}
 
-func insertHook(root map[string]any) {
+	if hookInstalled(root, event, command) {
+		return false, nil
+	}
 	hooks, ok := root["hooks"].(map[string]any)
 	if !ok {
 		hooks = map[string]any{}
 		root["hooks"] = hooks
 	}
-	pre, _ := hooks["PreToolUse"].([]any)
-	hooks["PreToolUse"] = append(pre, map[string]any{
-		"matcher": "Bash",
-		"hooks": []any{
-			map[string]any{"type": "command", "command": hookCommand},
-		},
-	})
+	entry := map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": command}},
+	}
+	if matcher != "" {
+		entry["matcher"] = matcher
+	}
+	existing, _ := hooks[event].([]any)
+	hooks[event] = append(existing, entry)
+
+	// Not MarshalIndent, which would rewrite "&&" in other hooks as \u0026.
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(root); err != nil {
+		return false, err
+	}
+	return true, writeFileAtomic(path, out.Bytes())
+}
+
+func hookInstalled(root map[string]any, event, command string) bool {
+	hooks, _ := root["hooks"].(map[string]any)
+	entries, _ := hooks[event].([]any)
+	for _, e := range entries {
+		em, _ := e.(map[string]any)
+		hs, _ := em["hooks"].([]any)
+		for _, h := range hs {
+			hm, _ := h.(map[string]any)
+			if hm["command"] == command {
+				return true
+			}
+		}
+	}
+	return false
 }
