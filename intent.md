@@ -18,6 +18,12 @@ AI harnesses operate ephemerally. Each session starts fresh, and knowledge disco
 
 Harnesses are consumers and contributors of memory, but they are not governors of it. Harnesses can discover, write, and read memory — but they cannot promote memory across scope boundaries without human involvement. Humans decide what gets shared and with whom.
 
+On one person's machine (the Local Edition), harnesses may write lasting `user` memory directly: everything there belongs to the same person, who reviews and removes it. The human gate applies to sharing with other people, in the Cloud Edition.
+
+## Works With Any Harness
+
+Hivemind works with any MCP harness, with no extra account, subscription or API key.
+
 ## What It Is Not
 
 - Not a general-purpose database or document store

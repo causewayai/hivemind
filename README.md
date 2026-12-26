@@ -15,6 +15,23 @@ For the full product vision, see [`intent.md`](intent.md) and
 [`docs/PRD.md`](docs/PRD.md). For implementation notes and open design
 questions, see [`docs/DESIGN.md`](docs/DESIGN.md).
 
+## Goals
+
+Something learned in one session should be there in the next.
+
+- **Any MCP harness, no extra account or API key.** Claude has no embedding
+  model, so Hivemind does not ask the harness for vectors; the daemon is
+  responsible for search.
+- **Harnesses save lasting memory directly** (`user` scope). You review and
+  delete it. Human approval is for sharing with other people, in the future
+  Cloud Edition.
+- **Recall is prompted.** Harness instructions say when to search and save, and
+  a short list of the project's memories is shown at session start where the
+  harness supports it.
+
+Some of this is still being built: see the
+[milestones](https://github.com/causewayai/hivemind/milestones).
+
 ## Requirements
 
 - Go 1.25+
