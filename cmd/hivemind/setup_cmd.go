@@ -12,10 +12,10 @@ import (
 	"github.com/causewayai/hivemind/internal/memapi"
 )
 
-const setupUsage = `usage: hivemind setup claude
-connects Claude Code to hivemind: registers the MCP server for your user,
-adds memory rules to CLAUDE.md and a session start hook to settings.json. Safe to run again. CLAUDE_CONFIG_DIR is
-honored, as Claude Code honors it.`
+const setupUsage = `usage: hivemind setup <claude|copilot|codex|gemini|opencode|cursor|antigravity>
+connects a harness to hivemind: registers the MCP server, adds memory rules to
+your user instructions and, where the harness has one, a session start hook.
+Safe to run again. Files it changes are backed up first.`
 
 const (
 	rulesStart = "<!-- hivemind:start -->"
@@ -93,6 +93,9 @@ func runSetup(args []string) int {
 			return 1
 		}
 		fmt.Printf("the session start hook is in %s\n", path)
+	}
+	if h.note != "" {
+		fmt.Println(h.note)
 	}
 	return code
 }
