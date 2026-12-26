@@ -47,14 +47,17 @@ type Filter struct {
 	Scope   string
 	Project string // that project's entries plus those for all projects
 	Source  string
-	Tags    []string
-	Limit   int
+	// SourceType is "harness" or "etl".
+	SourceType string
+	Tags       []string
+	Limit      int
 }
 
 // Values encodes f as a query string.
 func (f Filter) Values() url.Values {
 	v := url.Values{}
-	for k, s := range map[string]string{"q": f.Text, "scope": f.Scope, "project": f.Project, "source": f.Source} {
+	for k, s := range map[string]string{"q": f.Text, "scope": f.Scope, "project": f.Project, "source": f.Source,
+		"source_type": f.SourceType} {
 		if s != "" {
 			v.Set(k, s)
 		}

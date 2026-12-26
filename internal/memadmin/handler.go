@@ -65,11 +65,13 @@ func (h handler) list(w http.ResponseWriter, r *http.Request) {
 		entries, err = h.store.Search(store.SearchInput{
 			Text: text, AllSessions: true, Scope: q.Get("scope"), Project: q.Get("project"),
 			Source: q.Get("source"), Tags: q["tag"], TopK: limit,
+			SourceType: q.Get("source_type"),
 		})
 	} else {
 		entries, err = h.store.ListMemories(store.ListFilter{
 			Scope: q.Get("scope"), Project: q.Get("project"),
 			Source: q.Get("source"), Tags: q["tag"], Limit: limit,
+			SourceType: q.Get("source_type"),
 		})
 	}
 	if entries == nil {

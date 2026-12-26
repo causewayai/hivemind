@@ -218,6 +218,7 @@ type ListFilter struct {
 	Source     string
 	ExternalID string // exact match on the ETL external key
 	Project    string // that project's entries plus those for all projects
+	SourceType string // "harness" or "etl"; empty means both
 	Limit      int
 }
 
@@ -247,6 +248,10 @@ func (s *Store) ListMemories(f ListFilter) ([]*MemoryEntry, error) {
 	if f.Source != "" {
 		where = append(where, "e.source = ?")
 		args = append(args, f.Source)
+	}
+	if f.SourceType != "" {
+		where = append(where, "e.source_type = ?")
+		args = append(args, f.SourceType)
 	}
 	if f.ExternalID != "" {
 		where = append(where, "e.external_id = ?")

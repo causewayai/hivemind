@@ -66,6 +66,10 @@ func TestSetup_TwiceIsTheSameAsOnce(t *testing.T) {
 	if !strings.HasPrefix(string(first), "# mine\n\n"+rulesStart) {
 		t.Errorf("existing text not kept:\n%s", first)
 	}
+	hooks := readJSON(t, filepath.Join(dir, "settings.json"))["hooks"].(map[string]any)
+	if starts := hooks["SessionStart"].([]any); len(starts) != 1 {
+		t.Errorf("SessionStart hooks = %v", starts)
+	}
 	want := []string{"mcp add --transport http --scope user hivemind http://127.0.0.1:8420/"}
 	if !slices.Equal(*added, want) {
 		t.Errorf("claude calls = %q", *added)

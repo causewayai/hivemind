@@ -83,7 +83,7 @@ func connectChecked(ctx context.Context) (*mcp.ClientSession, error) {
 	if daemonOlderThanCLI(version, dv) {
 		_ = sess.Close()
 		fmt.Fprintf(os.Stderr, "hivemind: running hivemindd %s is older than CLI %s; restarting it\n", dv, version)
-		if code := stopDaemon(); code != 0 {
+		if code := stopDaemonTo(os.Stderr); code != 0 {
 			return nil, fmt.Errorf("could not restart the older daemon automatically; stop it yourself (e.g. `brew services restart hivemindd`) and retry")
 		}
 		return ensureDaemon(ctx)
