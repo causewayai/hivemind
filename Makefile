@@ -16,6 +16,10 @@
 # on every platform.
 export CGO_CFLAGS := -I$(subst \,/,$(shell go list -m -f '{{.Dir}}' github.com/mattn/go-sqlite3))
 
+# memory_query's keyword search needs SQLite's FTS5, which go-sqlite3 only
+# compiles in with this tag. GOFLAGS covers build, test, vet and golangci-lint.
+export GOFLAGS := -tags=sqlite_fts5
+
 build:
 	CGO_ENABLED=1 go build -o bin/hivemindd ./cmd/hivemindd
 	CGO_ENABLED=1 go build -o bin/hivemind ./cmd/hivemind

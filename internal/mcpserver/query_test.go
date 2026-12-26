@@ -20,28 +20,14 @@ func TestMemoryQuery_SessionIsolation(t *testing.T) {
 	srv := New(s, provider)
 	ctx := context.Background()
 
-	// Query embeds the free-text query itself ("secret") via the same
-	// HashProvider, which is explicitly non-semantic (see
-	// internal/embedding/hash.go) — it does not place related strings near
-	// each other in vector space. This test is about session/scope
-	// isolation, not semantic recall, so fixtures pin an explicit embedding
-	// matching the query's so semantic distance never gates inclusion here;
-	// Task 8 (internal/store/memory_test.go) covers semantic relevance
-	// filtering with vectors designed for that purpose.
-	queryVec, err := provider.Embed(ctx, "secret")
-	if err != nil {
-		t.Fatalf("Embed() error = %v", err)
-	}
-
-	if _, err := srv.handleMemoryWrite(ctx, MemoryWriteInput{SessionID: "sess-A", Content: "A's secret", Source: "harness-a", Embedding: queryVec}); err != nil {
+	if _, err := srv.handleMemoryWrite(ctx, MemoryWriteInput{SessionID: "sess-A", Content: "A's secret", Source: "harness-a"}); err != nil {
 		t.Fatalf("write A error = %v", err)
 	}
-	if _, err := srv.handleMemoryWrite(ctx, MemoryWriteInput{SessionID: "sess-B", Content: "B's secret", Source: "harness-b", Embedding: queryVec}); err != nil {
+	if _, err := srv.handleMemoryWrite(ctx, MemoryWriteInput{SessionID: "sess-B", Content: "B's secret", Source: "harness-b"}); err != nil {
 		t.Fatalf("write B error = %v", err)
 	}
 	if _, err := s.CreateMemory(store.CreateMemoryInput{
-		Content: "shared team fact", Scope: "user", Source: "seed", SourceType: "harness",
-		Embedding: queryVec,
+		Content: "shared team secret", Scope: "user", Source: "seed", SourceType: "harness",
 	}); err != nil {
 		t.Fatalf("seed user-scope entry error = %v", err)
 	}
@@ -58,7 +44,7 @@ func TestMemoryQuery_SessionIsolation(t *testing.T) {
 			sawOwn = true
 		case "B's secret":
 			sawOthers = true
-		case "shared team fact":
+		case "shared team secret":
 			sawShared = true
 		}
 	}
@@ -136,5 +122,42 @@ func TestMemoryQuery_StructuredMissIsEmptyNotError(t *testing.T) {
 	}
 	if len(out.Results) != 0 {
 		t.Fatalf("expected no results, got %+v", out.Results)
+	}
+}
+
+func TestMemoryQuery_EmptySessionIDSeesNoSessionEntries(t *testing.T) {
+	s := openMCPTestStore(t)
+	w := New(s, embedding.NewHashProvider(8))
+	if _, err := w.handleMemoryWrite(context.Background(), MemoryWriteInput{
+		SessionID: "sess-B", Content: "B private", Source: "hb",
+	}); err != nil {
+		t.Fatalf("write error = %v", err)
+	}
+	out, err := w.handleMemoryQuery(context.Background(), MemoryQueryInput{SessionID: ""})
+	if err != nil {
+		t.Fatalf("handleMemoryQuery() error = %v", err)
+	}
+	if len(out.Results) != 0 {
+		t.Fatalf("leaked session-scope entries: %+v", out.Results)
+	}
+}
+
+func TestMemoryQuery_FindsBySharedWords(t *testing.T) {
+	s := openMCPTestStore(t)
+	srv := New(s, embedding.NewHashProvider(8))
+	if _, err := srv.handleMemoryWrite(context.Background(), MemoryWriteInput{
+		Scope: "user", Content: "the release build needs cgo", Source: "h",
+	}); err != nil {
+		t.Fatalf("write error = %v", err)
+	}
+	reader := New(s, countingProvider{t})
+	out, err := reader.handleMemoryQuery(context.Background(), MemoryQueryInput{
+		SessionID: "sess-1", Query: "how do I build a release?",
+	})
+	if err != nil {
+		t.Fatalf("handleMemoryQuery() error = %v", err)
+	}
+	if len(out.Results) != 1 {
+		t.Fatalf("Results = %+v, want the one entry", out.Results)
 	}
 }

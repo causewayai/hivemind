@@ -108,7 +108,9 @@ make build
 
 This produces `hivemindd` and `hivemind` binaries in `bin/`.
 There's no `go install` path yet since they aren't published to a module
-proxy-visible location — build from a local clone.
+proxy-visible location — build from a local clone. Use `make`: a plain
+`go build` or `go test` also needs `-tags sqlite_fts5`, or the daemon stops
+with `no such module: fts5`.
 
 ## Running the daemon
 
@@ -130,7 +132,7 @@ All configuration is via environment variables; there is no config file.
 |---|---|---|
 | `HIVEMIND_PORT` | `8420` | TCP port to listen on (loopback only); `0` picks a free port |
 | `HIVEMIND_DATA_DIR` | `~/.hivemind/hivemind.db` | SQLite database file. Its parent directory also holds the daemon's `daemon.port` / `daemon.pid` files and the `gh-cache` directory |
-| `HIVEMIND_EMBEDDING_DIM` | `768` | Dimensionality of stored embeddings — see [Embeddings](#embeddings-current-limitation) |
+| `HIVEMIND_EMBEDDING_DIM` | `768` | Dimensionality of stored embeddings — see [Search](#search) |
 | `HIVEMIND_CI_LOG_DIR` | `<data dir>/ci-logs` | Directory of logs saved by older `ci-logs` versions, which the cleanup still prunes. The CLI no longer uses it |
 | `HIVEMIND_CI_LOG_MAX_AGE` | `720h` | Answers in `gh-cache` (and old CI logs) saved longer ago than this are pruned by the hourly cleanup |
 | `HIVEMIND_CI_LOG_MAX_SIZE` | `524288000` | Soft cap (bytes) on saved output, applied to `gh-cache` and `ci-logs` separately; oldest pruned first |
@@ -301,7 +303,7 @@ a harness cannot promote a memory to a broader scope after the fact (see
 | `content` | yes | The freeform text to remember |
 | `source` | yes | An identifier for the writer (harness name, or an ETL source like `"github-actions"`) |
 | `tags` | no | Labels for later filtering |
-| `embedding` | no | A precomputed embedding vector. If omitted, the daemon generates one itself (see [Embeddings](#embeddings-current-limitation)) |
+| `embedding` | no | A precomputed embedding vector. Stored, but not used by search yet (see [Search](#search)) |
 | `scope` | no | `"session"` (default) or `"user"` |
 | `source_type` | no | `"harness"` (default) or `"etl"` |
 | `external_id` | no | An external key (e.g. `"owner/repo#12345"`). When set, the write is an **idempotent upsert** on `(source, external_id, scope)` — re-writing the same key returns the existing entry's id and changes nothing else |
@@ -327,20 +329,20 @@ Example call (as a `tools/call` JSON-RPC request body):
 
 ### `memory_query`
 
-Searches memory using free-text (semantic) search combined with optional
+Searches memory by keyword, best match first, combined with optional
 tag/source filters. Returns your own session's matching entries **and**
 matching `user`-scope entries shared across all local harnesses — never
 another session's entries (see [Scopes](#scopes-and-isolation)).
 
 **When `query` is omitted**, the daemon runs a purely structured lookup —
-no embedding, no semantic-distance cutoff — returning the entries that match
+no text matching — returning the entries that match
 `external_id` / `tags` / `source`, newest first. This is the "do I already
 have X cached?" path.
 
 | Field | Required | Description |
 |---|---|---|
 | `session_id` | yes | Your harness session's identifier |
-| `query` | no | Free text for semantic search; omit for an exact structured lookup |
+| `query` | no | Free text; matches entries sharing words with it; omit for an exact structured lookup |
 | `tags` | no | Only return entries with at least one of these tags |
 | `source` | no | Only return entries written by this source |
 | `external_id` | no | Exact match on the ETL key; only honored when `query` is omitted |
@@ -405,26 +407,15 @@ requires explicit human action, and the Local Edition doesn't yet have a
 command or UI to perform it. In practice, everything a harness writes today
 stays at `session` scope for the lifetime of that session.
 
-## Embeddings (current limitation)
+## Search
 
-Out of the box, `hivemindd` uses a deterministic **hash-based** stand-in for
-a real embedding model (`internal/embedding.HashProvider`). It is
-explicitly **not semantic** — it exists so the daemon is fully runnable and
-testable without any external model configured. This means:
+`memory_query` with a `query` is a keyword search (SQLite FTS5). It matches
+any word of the query and simple word endings (`build` finds `builds`), and
+ranks the closest matches first.
 
-- `memory_query`'s free-text search will reliably find entries whose
-  content is identical or near-identical to your query text, but will
-  **not** find entries that are only conceptually related (paraphrases,
-  synonyms, etc.).
-- If you write content and then query with unrelated wording, expect
-  `results: []`/`null` — this is expected with the default provider, not a
-  bug.
-
-A harness can work around this today by supplying its own precomputed
-`embedding` on `memory_write` (using whatever model it already has
-credentials for — see `docs/PRD.md`'s Retrieval section). A real pluggable
-embedding provider (e.g. an HTTP call to an OpenAI-compatible endpoint) is
-planned but not yet implemented.
+It does **not** match meaning: a memory that shares no words with the query is
+not found. Try several wordings, or use tags. Semantic search with a local model
+is planned ([#20](https://github.com/causewayai/hivemind/issues/20)).
 
 ## Data and backups
 
@@ -459,7 +450,7 @@ This is an early Local Edition MVP. Known gaps, in rough order of impact:
 - **No memory management in the CLI, and no UI** — no way to promote memory to
   `user` scope, browse/edit/delete entries, or manage tags. Reading and writing
   memory means talking MCP directly.
-- **No real embedding provider** — see [Embeddings](#embeddings-current-limitation) above.
+- **No semantic search** — see [Search](#search) above.
 - **Result JSON uses Go's default field casing** (`ID`, `SessionID`, ...)
   rather than `snake_case` — a client consuming `memory_query` results
   needs to account for this until it's normalized.

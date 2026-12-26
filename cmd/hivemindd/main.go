@@ -38,7 +38,7 @@ func buildMCPServer(s *store.Store, embedder embedding.Provider) *mcp.Server {
 	srv := mcpserver.New(s, embedder)
 	server := mcp.NewServer(&mcp.Implementation{Name: "hivemind", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "memory_write", Description: "Write a memory entry"}, srv.HandleMemoryWrite)
-	mcp.AddTool(server, &mcp.Tool{Name: "memory_query", Description: "Query memories via semantic search and/or structured filters"}, srv.HandleMemoryQuery)
+	mcp.AddTool(server, &mcp.Tool{Name: "memory_query", Description: "Find memories by keyword (try several wordings) and/or exact filters"}, srv.HandleMemoryQuery)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_scopes", Description: "List memory scopes available in this edition"}, srv.HandleListScopes)
 	return server
 }

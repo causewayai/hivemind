@@ -61,7 +61,7 @@ jobs:
           EXT=""
           [ "${{ matrix.goos }}" = "windows" ] && EXT=".exe"
           LDFLAGS="-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE"
-          go build -ldflags "$LDFLAGS" -o "hivemindd${EXT}" ./cmd/hivemindd
+          go build -tags sqlite_fts5 -ldflags "$LDFLAGS" -o "hivemindd${EXT}" ./cmd/hivemindd
           go build -ldflags "$LDFLAGS" -o "hivemind${EXT}" ./cmd/hivemind
 
       - name: Archive (tar.gz)
