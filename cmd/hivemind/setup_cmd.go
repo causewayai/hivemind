@@ -177,5 +177,5 @@ func installRules(path string) error {
 	if doc == string(old) {
 		return nil
 	}
-	return writeFileAtomic(path, []byte(doc))
+	return backupAndWrite(path, []byte(doc))
 }

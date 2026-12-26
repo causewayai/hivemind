@@ -96,7 +96,7 @@ func installHook(path, event, matcher, command string) (bool, error) {
 	if err := enc.Encode(root); err != nil {
 		return false, err
 	}
-	return true, writeFileAtomic(path, out.Bytes())
+	return true, backupAndWrite(path, out.Bytes())
 }
 
 func hookInstalled(root map[string]any, event, command string) bool {
