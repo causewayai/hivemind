@@ -22,6 +22,7 @@ type MemoryQueryInput struct {
 	Source     string   `json:"source,omitempty"`
 	ExternalID string   `json:"external_id,omitempty" jsonschema:"exact ETL key match; only honored on a structured-only query (no free text)"`
 	TopK       int      `json:"top_k,omitempty"`
+	Project    string   `json:"project,omitempty" jsonschema:"limit to this repository (as printed by hivemind project) plus memories that apply everywhere"`
 }
 
 // MemoryQueryOutput is the memory_query tool's output.
@@ -40,6 +41,7 @@ func (s *Server) handleMemoryQuery(_ context.Context, in MemoryQueryInput) (*Mem
 
 	results, err := s.store.Search(store.SearchInput{
 		Text: in.Query, SessionID: in.SessionID, Tags: in.Tags, Source: in.Source, TopK: in.TopK,
+		Project: in.Project,
 	})
 	if err != nil {
 		return nil, err
@@ -59,6 +61,7 @@ func (s *Server) structuredQuery(in MemoryQueryInput) (*MemoryQueryOutput, error
 		own, err = s.store.ListMemories(store.ListFilter{
 			Scope: "session", SessionID: in.SessionID,
 			Tags: in.Tags, Source: in.Source, ExternalID: in.ExternalID, Limit: in.TopK,
+			Project: in.Project,
 		})
 		if err != nil {
 			return nil, err
@@ -67,6 +70,7 @@ func (s *Server) structuredQuery(in MemoryQueryInput) (*MemoryQueryOutput, error
 	shared, err := s.store.ListMemories(store.ListFilter{
 		Scope: "user",
 		Tags:  in.Tags, Source: in.Source, ExternalID: in.ExternalID, Limit: in.TopK,
+		Project: in.Project,
 	})
 	if err != nil {
 		return nil, err

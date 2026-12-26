@@ -43,6 +43,10 @@ func Open(path string, dim int) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := addProjectColumn(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(vectorSchema(dim)); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -53,6 +57,18 @@ func Open(path string, dim int) (*Store, error) {
 	}
 
 	return &Store{db: db, dim: dim}, nil
+}
+
+// addProjectColumn upgrades a database created before entries had a project.
+func addProjectColumn(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM pragma_table_info('memory_entries') WHERE name = 'project'`,
+	).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE memory_entries ADD COLUMN project TEXT`)
+	return err
 }
 
 // Close closes the underlying database connection.

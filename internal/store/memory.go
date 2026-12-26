@@ -14,6 +14,7 @@ type MemoryEntry struct {
 	ID         string    `json:"id"`
 	Content    string    `json:"content"`
 	Scope      string    `json:"scope"`
+	Project    string    `json:"project"` // empty applies to every project
 	SessionID  string    `json:"session_id"`
 	Source     string    `json:"source"`
 	SourceType string    `json:"source_type"`
@@ -36,6 +37,8 @@ type CreateMemoryInput struct {
 	// (Source, ExternalID, Scope): if a row already exists it is returned
 	// unchanged and no tags/embedding are written. Empty means a plain insert.
 	ExternalID string
+	// Project is the repository the memory belongs to; empty for all.
+	Project string
 }
 
 // CreateMemory inserts a new memory entry, its tags, and (if provided) its
@@ -50,6 +53,7 @@ func (s *Store) CreateMemory(in CreateMemoryInput) (*MemoryEntry, error) {
 		Source:     in.Source,
 		SourceType: in.SourceType,
 		ExternalID: in.ExternalID,
+		Project:    in.Project,
 		Tags:       in.Tags,
 		CreatedAt:  now,
 		UpdatedAt:  now,
@@ -65,10 +69,11 @@ func (s *Store) CreateMemory(in CreateMemoryInput) (*MemoryEntry, error) {
 	var rowID int64
 	if in.ExternalID == "" {
 		res, err := tx.Exec(
-			`INSERT INTO memory_entries (id, content, scope, session_id, source, source_type, external_id, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO memory_entries (id, content, scope, session_id, source, source_type, external_id, created_at, updated_at, project)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			entry.ID, entry.Content, entry.Scope, nullable(entry.SessionID), entry.Source, entry.SourceType,
 			nil, entry.CreatedAt.Format(time.RFC3339), entry.UpdatedAt.Format(time.RFC3339),
+			nullable(entry.Project),
 		)
 		if err != nil {
 			return nil, err
@@ -78,11 +83,12 @@ func (s *Store) CreateMemory(in CreateMemoryInput) (*MemoryEntry, error) {
 		}
 	} else {
 		res, err := tx.Exec(
-			`INSERT INTO memory_entries (id, content, scope, session_id, source, source_type, external_id, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO memory_entries (id, content, scope, session_id, source, source_type, external_id, created_at, updated_at, project)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(source, external_id, scope) WHERE external_id IS NOT NULL DO NOTHING`,
 			entry.ID, entry.Content, entry.Scope, nullable(entry.SessionID), entry.Source, entry.SourceType,
 			entry.ExternalID, entry.CreatedAt.Format(time.RFC3339), entry.UpdatedAt.Format(time.RFC3339),
+			nullable(entry.Project),
 		)
 		if err != nil {
 			return nil, err
@@ -132,14 +138,14 @@ func (s *Store) CreateMemory(in CreateMemoryInput) (*MemoryEntry, error) {
 // GetMemory fetches a single memory entry, including its tags, by ID.
 func (s *Store) GetMemory(id string) (*MemoryEntry, error) {
 	row := s.db.QueryRow(
-		`SELECT id, content, scope, IFNULL(session_id,''), source, source_type, IFNULL(external_id,''), created_at, updated_at
+		`SELECT id, content, scope, IFNULL(session_id,''), source, source_type, IFNULL(external_id,''), created_at, updated_at, IFNULL(project,'')
 		 FROM memory_entries WHERE id = ?`, id,
 	)
 
 	entry := &MemoryEntry{}
 	var createdAt, updatedAt string
 	if err := row.Scan(&entry.ID, &entry.Content, &entry.Scope, &entry.SessionID, &entry.Source,
-		&entry.SourceType, &entry.ExternalID, &createdAt, &updatedAt); err != nil {
+		&entry.SourceType, &entry.ExternalID, &createdAt, &updatedAt, &entry.Project); err != nil {
 		return nil, err
 	}
 	entry.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
@@ -211,6 +217,7 @@ type ListFilter struct {
 	Tags       []string
 	Source     string
 	ExternalID string // exact match on the ETL external key
+	Project    string // that project's entries plus those for all projects
 	Limit      int
 }
 
@@ -244,6 +251,11 @@ func (s *Store) ListMemories(f ListFilter) ([]*MemoryEntry, error) {
 	if f.ExternalID != "" {
 		where = append(where, "e.external_id = ?")
 		args = append(args, f.ExternalID)
+	}
+
+	if f.Project != "" {
+		where = append(where, projectClause)
+		args = append(args, f.Project)
 	}
 
 	if len(where) > 0 {
@@ -412,6 +424,9 @@ func joinPlaceholders(items []string) string {
 	}
 	return out
 }
+
+// projectClause keeps one project's entries and the ones that apply to all.
+const projectClause = "(e.project IS NULL OR e.project = ?)"
 
 func joinAnd(clauses []string) string {
 	out := clauses[0]

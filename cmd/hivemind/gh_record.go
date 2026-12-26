@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/causewayai/hivemind/internal/cilog"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +30,7 @@ func recordRun(ctx context.Context, gh func(context.Context, ...string) ([]byte,
 	if err := writeEntry(ctx, sess, writeArgs{
 		content:    cilog.BuildRunSummary(meta),
 		externalID: cilog.RunExternalID(repo, runID),
+		project:    repoProject(repo),
 		tags:       tags,
 	}); err != nil {
 		return fmt.Errorf("caching summary: %w", err)
@@ -41,6 +43,7 @@ func recordRun(ctx context.Context, gh func(context.Context, ...string) ([]byte,
 		if err := writeEntry(ctx, sess, writeArgs{
 			content:    body,
 			externalID: cilog.JobExternalID(repo, runID, itoa64(j.DatabaseID)),
+			project:    repoProject(repo),
 			tags: []string{
 				"repo:" + repo, "run_id:" + runID, "job:" + j.Name,
 				"status:fail", cilog.LogPathTag(logPath),
@@ -55,7 +58,16 @@ func recordRun(ctx context.Context, gh func(context.Context, ...string) ([]byte,
 type writeArgs struct {
 	content    string
 	externalID string
+	project    string
 	tags       []string
+}
+
+// repoProject turns gh's [HOST/]OWNER/REPO into a project name.
+func repoProject(repo string) string {
+	if strings.Count(repo, "/") == 1 {
+		repo = "github.com/" + repo
+	}
+	return strings.ToLower(repo)
 }
 
 func writeEntry(ctx context.Context, sess *mcp.ClientSession, w writeArgs) error {
@@ -68,6 +80,7 @@ func writeEntry(ctx context.Context, sess *mcp.ClientSession, w writeArgs) error
 			"scope":       "user",
 			"source_type": "etl",
 			"external_id": w.externalID,
+			"project":     w.project,
 			"tags":        w.tags,
 		},
 	})
