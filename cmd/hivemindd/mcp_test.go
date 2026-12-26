@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/causewayai/hivemind/internal/embedding"
@@ -71,5 +72,17 @@ func TestMCP_QueryResultsAreSnakeCase(t *testing.T) {
 		if _, ok := out.Results[0][key]; !ok {
 			t.Errorf("missing %q in %s", key, raw)
 		}
+	}
+}
+
+func TestMCP_Project(t *testing.T) {
+	call := connectTestDaemon(t)
+	for _, p := range []string{"github.com/o/one", "github.com/o/two"} {
+		call("memory_write", map[string]any{"content": p, "source": "t", "scope": "user", "project": p})
+	}
+	res := call("memory_query", map[string]any{"session_id": "s", "project": "github.com/o/one"})
+	raw, _ := json.Marshal(res.StructuredContent)
+	if res.IsError || !strings.Contains(string(raw), "o/one") || strings.Contains(string(raw), "o/two") {
+		t.Fatalf("results = %s", raw)
 	}
 }

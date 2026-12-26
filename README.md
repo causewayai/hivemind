@@ -306,6 +306,7 @@ a harness cannot promote a memory to a broader scope after the fact (see
 | `embedding` | no | A precomputed embedding vector. Stored, but not used by search yet (see [Search](#search)) |
 | `scope` | no | `"session"` (default) or `"user"` |
 | `source_type` | no | `"harness"` (default) or `"etl"` |
+| `project` | no | Repository the memory is about, as printed by `hivemind project` (for example `github.com/owner/repo`). Omit it for memories that apply everywhere |
 | `external_id` | no | An external key (e.g. `"owner/repo#12345"`). When set, the write is an **idempotent upsert** on `(source, external_id, scope)` — re-writing the same key returns the existing entry's id and changes nothing else |
 
 Returns `{"id": "<uuid>"}`.
@@ -346,6 +347,7 @@ have X cached?" path.
 | `tags` | no | Only return entries with at least one of these tags |
 | `source` | no | Only return entries written by this source |
 | `external_id` | no | Exact match on the ETL key; only honored when `query` is omitted |
+| `project` | no | Only this project's memories, plus those that apply everywhere. Omit to search all projects |
 | `top_k` | no | Max results to return (default 10) |
 
 Example call and response, following on from the `memory_write` example

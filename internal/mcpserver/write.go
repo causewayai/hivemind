@@ -24,6 +24,7 @@ type MemoryWriteInput struct {
 	Scope      string    `json:"scope,omitempty" jsonschema:"session (default) or user"`
 	SourceType string    `json:"source_type,omitempty" jsonschema:"harness (default) or etl"`
 	ExternalID string    `json:"external_id,omitempty" jsonschema:"optional ETL key; when set the write is an idempotent upsert on (source, external_id, scope)"`
+	Project    string    `json:"project,omitempty" jsonschema:"repository this memory is about, as printed by hivemind project; omit if it applies everywhere"`
 }
 
 // MemoryWriteOutput is the memory_write tool's output: the new (or existing) entry's ID.
@@ -70,6 +71,7 @@ func (s *Server) handleMemoryWrite(ctx context.Context, in MemoryWriteInput) (*M
 		Source:     in.Source,
 		SourceType: sourceType,
 		ExternalID: in.ExternalID,
+		Project:    in.Project,
 		Tags:       in.Tags,
 		Embedding:  embVec,
 	})

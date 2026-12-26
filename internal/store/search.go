@@ -11,6 +11,7 @@ type SearchInput struct {
 	SessionID string // empty means user-scope entries only
 	Tags      []string
 	Source    string
+	Project   string // that project's entries plus those for all projects
 	TopK      int
 }
 
@@ -61,6 +62,10 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 	if q.Source != "" {
 		query += " AND e.source = ?"
 		args = append(args, q.Source)
+	}
+	if q.Project != "" {
+		query += " AND " + projectClause
+		args = append(args, q.Project)
 	}
 	if len(q.Tags) > 0 {
 		placeholders := make([]string, len(q.Tags))
