@@ -497,6 +497,20 @@ not involve a real agent. To check that Claude Code actually saves and recalls a
 memory, run `scripts/live-trial.sh` by hand. It spends Claude usage, so CI does
 not run it.
 
+### Secrets
+
+```bash
+make hooks     # once per clone: refuse commits that hold a secret
+make secrets   # scan the branch's history
+```
+
+Both use [betterleaks](https://github.com/betterleaks/betterleaks), downloaded
+into `bin/tools/` on first use, and CI runs `make secrets` too. The hook only
+protects clones where it is installed, and CI sees a secret after it has been
+pushed. **A pushed secret must be revoked**; removing it from history is not
+enough. For a false positive, add its fingerprint to `.betterleaksignore` with
+the reason.
+
 See [`docs/DESIGN.md`](docs/DESIGN.md) for architecture notes, and
 [`docs/plans/2026-09-04-local-daemon.md`](docs/plans/2026-09-04-local-daemon.md)
 for the implementation plan this daemon was built from.
