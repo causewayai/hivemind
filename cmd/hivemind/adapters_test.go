@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,4 +117,29 @@ func TestSetupGemini(t *testing.T) {
 	got := setupTwice(t, "gemini", filepath.Join(dir, "settings.json"), filepath.Join(dir, "GEMINI.md"))
 	wantAll(t, got[0], `"httpUrl": "http://127.0.0.1:8420/"`, `"SessionStart"`, "--format gemini-cli")
 	wantAll(t, got[1], rulesStart)
+}
+
+func TestSetupOpenCode(t *testing.T) {
+	home := fakeHome(t)
+	added := fakeCLI(t)
+	got := setupTwice(t, "opencode", filepath.Join(home, ".config", "opencode", "AGENTS.md"))
+	wantAll(t, got[0], rulesStart)
+	want := []string{"opencode mcp add hivemind --global --url http://127.0.0.1:8420/"}
+	if !slices.Equal(*added, want) {
+		t.Errorf("calls = %q", *added)
+	}
+}
+
+func TestSetupOpenCode_DoesNotHideClaudeInstructions(t *testing.T) {
+	home := fakeHome(t)
+	fakeCLI(t)
+	claude := filepath.Join(home, ".claude", "CLAUDE.md")
+	if err := writeFileAtomic(claude, []byte("# mine\n")); err != nil {
+		t.Fatal(err)
+	}
+	got := setupTwice(t, "opencode", claude)
+	wantAll(t, got[0], "# mine", rulesStart)
+	if _, err := os.Stat(filepath.Join(home, ".config", "opencode", "AGENTS.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("AGENTS.md was created: %v", err)
+	}
 }

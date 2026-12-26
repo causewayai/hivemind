@@ -165,3 +165,29 @@ func geminiHarness() (harness, error) {
 		},
 	}, nil
 }
+
+func openCodeHarness() (harness, error) {
+	dir, err := configDir("", ".config", "opencode")
+	if err != nil {
+		return harness{}, err
+	}
+	claude, err := configDir("", ".claude", "CLAUDE.md")
+	if err != nil {
+		return harness{}, err
+	}
+	rules := filepath.Join(dir, "AGENTS.md")
+	off := os.Getenv("OPENCODE_DISABLE_CLAUDE_CODE") + os.Getenv("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT")
+	if !exists(rules) && exists(claude) && off == "" {
+		rules = claude
+	}
+	return harness{
+		register: registerCLI("opencode", "mcp", "add", "hivemind", "--global", "--url", mcpURL()),
+		rules:    rules,
+		note:     "OpenCode has no session start hook, so memories are not listed when a session starts",
+	}, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
