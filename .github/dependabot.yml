@@ -1,0 +1,31 @@
+# Keeps dependencies current. Security updates are a repository setting and open
+# their own pull requests as advisories appear.
+#
+# Minor and patch updates are grouped; each major update gets its own pull
+# request. Go minor and patch updates merge themselves once CI passes (the
+# automerge job in workflows/ci.yml). Everything else waits for a person.
+#
+# Not covered here: the Go release (govulncheck reports its vulnerabilities, see
+# `make vuln`) and the versions pinned in the Makefile and
+# scripts/betterleaks.sh.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    # Give a bad or hijacked release time to be noticed, since these can merge
+    # unattended. Security updates are not delayed.
+    cooldown:
+      default-days: 7
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
