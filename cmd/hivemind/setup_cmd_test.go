@@ -149,3 +149,14 @@ func TestSetup_WarnsAboutAnOlderDaemon(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, said)
 	}
 }
+
+func TestMemoryRules_NameNoSingleHarnessAsSource(t *testing.T) {
+	if strings.Contains(memoryRules, `source: "claude-code"`) {
+		t.Error("another harness reading this would record itself as Claude Code")
+	}
+	for _, name := range []string{"claude-code", "copilot-cli", "codex", "gemini-cli", "antigravity", "opencode", "cursor"} {
+		if !strings.Contains(memoryRules, name) {
+			t.Errorf("no source name for %s", name)
+		}
+	}
+}
