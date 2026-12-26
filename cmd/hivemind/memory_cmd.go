@@ -9,10 +9,10 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
-	"unicode"
 
 	"github.com/causewayai/hivemind/internal/memapi"
 	"github.com/causewayai/hivemind/internal/project"
+	"github.com/causewayai/hivemind/internal/textsafe"
 )
 
 const memoryUsage = `usage: hivemind memory <command> [flags]
@@ -99,6 +99,9 @@ func runMemory(args []string) int {
 				return err
 			}
 			if *asJSON {
+				for i := range entries {
+					entries[i] = cleanEntry(entries[i])
+				}
 				return writeJSON(os.Stdout, entries)
 			}
 			return writeTable(os.Stdout, entries)
@@ -110,7 +113,7 @@ func runMemory(args []string) int {
 				return err
 			}
 			if *asJSON {
-				return writeJSON(os.Stdout, e)
+				return writeJSON(os.Stdout, cleanEntry(e))
 			}
 			return writeEntryText(os.Stdout, e)
 		}
@@ -136,15 +139,17 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// printable drops control characters: stored text can come from anywhere, such
-// as CI logs, and must not drive the terminal.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
-			return -1
-		}
-		return r
-	}, s)
+// printable drops what would not show, or would drive the terminal.
+func printable(s string) string { return textsafe.Clean(s) }
+
+// cleanEntry is e with its text cleaned, for output that is not otherwise.
+func cleanEntry(e memapi.Entry) memapi.Entry {
+	e.Content, e.Source, e.Project = printable(e.Content), printable(e.Source), printable(e.Project)
+	e.SessionID, e.ExternalID = printable(e.SessionID), printable(e.ExternalID)
+	for i, t := range e.Tags {
+		e.Tags[i] = printable(t)
+	}
+	return e
 }
 
 // oneLine flattens s and cuts it to at most n characters.

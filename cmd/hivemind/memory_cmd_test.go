@@ -37,3 +37,22 @@ func TestOutput_StripsTerminalControls(t *testing.T) {
 		t.Errorf("table = %q", table.String())
 	}
 }
+
+func TestOutput_StripsInvisibleText(t *testing.T) {
+	e := memapi.Entry{ID: "abcdefgh-1", Content: "ok\U000E0041\u200b", Source: "s", Tags: []string{"t\U000E0042"}}
+	var table, full, asJSON bytes.Buffer
+	if err := writeTable(&table, []memapi.Entry{e}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEntryText(&full, e); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(&asJSON, cleanEntry(e)); err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{table.String(), full.String(), asJSON.String()} {
+		if strings.ContainsAny(out, "\U000E0041\U000E0042\u200b") {
+			t.Errorf("hidden characters in %q", out)
+		}
+	}
+}

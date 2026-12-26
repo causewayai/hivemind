@@ -67,6 +67,9 @@ func (f Filter) Values() url.Values {
 	return v
 }
 
+// ErrOldDaemon means the daemon answering predates this API.
+var ErrOldDaemon = errors.New("the running hivemindd does not support memory commands; restart it (hivemind daemon stop, or your service manager)")
+
 // Client calls a daemon at Base, such as "http://127.0.0.1:8420".
 type Client struct{ Base string }
 
@@ -96,7 +99,7 @@ func (c Client) do(ctx context.Context, method, suffix string, body io.Reader, o
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.Header.Get(Header) == "" {
-		return errors.New("the running hivemindd does not support memory commands; restart it (hivemind daemon stop, or your service manager)")
+		return ErrOldDaemon
 	}
 	if res.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
