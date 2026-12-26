@@ -9,10 +9,14 @@ import (
 type SearchInput struct {
 	Text      string
 	SessionID string // empty means user-scope entries only
-	Tags      []string
-	Source    string
-	Project   string // that project's entries plus those for all projects
-	TopK      int
+	// AllSessions searches every session's entries, for the person's own view.
+	// MCP handlers must not set it.
+	AllSessions bool
+	Scope       string // "session" or "user"; empty means both
+	Tags        []string
+	Source      string
+	Project     string // that project's entries plus those for all projects
+	TopK        int
 }
 
 // stopwords are too common to say anything about what a query is after.
@@ -56,9 +60,16 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 
 	// A session entry never has an empty session_id, so "" matches none.
 	query := `SELECT e.id FROM memory_fts f JOIN memory_entries e ON e.rowid = f.rowid
-		WHERE memory_fts MATCH ?
-		AND (e.scope = 'user' OR (e.scope = 'session' AND e.session_id = ?))`
-	args := []any{match, q.SessionID}
+		WHERE memory_fts MATCH ?`
+	args := []any{match}
+	if !q.AllSessions {
+		query += " AND (e.scope = 'user' OR (e.scope = 'session' AND e.session_id = ?))"
+		args = append(args, q.SessionID)
+	}
+	if q.Scope != "" {
+		query += " AND e.scope = ?"
+		args = append(args, q.Scope)
+	}
 	if q.Source != "" {
 		query += " AND e.source = ?"
 		args = append(args, q.Source)

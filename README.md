@@ -287,6 +287,19 @@ in [Configuration](#configuration), set in the daemon's environment. Age counts
 from when an answer was saved, not last read, and the cleanup runs only while
 the daemon does.
 
+## Browsing memory
+
+```bash
+hivemind memory list --project .          # this repository's memories and global ones
+hivemind memory search release build      # keyword search
+hivemind memory show 271b53c5             # a unique start of the id is enough
+```
+
+These commands show every session's memories, so they are not offered to
+harnesses over MCP. A harness that can run shell commands can still run them:
+keep `hivemind memory` out of your allow rules if that matters. `list` and
+`search` take `--project`, `--scope`, `--tag`, `--source`, `--limit` and `--json`.
+
 ## Available tools
 
 ### `memory_write`
@@ -446,9 +459,8 @@ for the implementation plan this daemon was built from.
 
 This is an early Local Edition MVP. Known gaps, in rough order of impact:
 
-- **No memory management in the CLI, and no UI** — no way to promote memory to
-  `user` scope, browse/edit/delete entries, or manage tags. Reading and writing
-  memory means talking MCP directly.
+- **No UI, and no way to change memory from the CLI** — no promoting, tagging
+  or deleting yet.
 - **No semantic search** — see [Search](#search) above.
 - **Not a fully static binary** — despite being one file, `hivemindd`
   still dynamically links the host's libc (a consequence of the cgo-based

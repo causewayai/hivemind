@@ -20,6 +20,8 @@ import (
 	"github.com/causewayai/hivemind/internal/embedding"
 	"github.com/causewayai/hivemind/internal/ghcheck"
 	"github.com/causewayai/hivemind/internal/mcpserver"
+	"github.com/causewayai/hivemind/internal/memadmin"
+	"github.com/causewayai/hivemind/internal/memapi"
 	"github.com/causewayai/hivemind/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -116,6 +118,9 @@ func serve(ctx context.Context, cfg *config.Config) error {
 
 	mux := http.NewServeMux()
 	mux.Handle(ghcheck.Endpoint, ghcheck.NewHandler(ghcheck.GHToken, ghcheck.NewClient()))
+	admin := memadmin.NewHandler(s)
+	mux.Handle(memapi.Path, admin)
+	mux.Handle(memapi.Path+"/", admin)
 	mux.Handle("/", handler)
 
 	srv := newServer(mux)

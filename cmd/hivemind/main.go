@@ -41,6 +41,8 @@ func dispatch(args []string) int {
 	case "project":
 		fmt.Println(project.Detect(context.Background(), "."))
 		return 0
+	case "memory":
+		return runMemory(args[1:])
 	case "daemon":
 		return runDaemonCmd(args[1:])
 	case "hook":
@@ -71,6 +73,7 @@ const usage = `usage: hivemind <command> [args]
 
 commands:
   gh        run gh with a revalidating cache (see: hivemind gh issue view 1)
+  memory    browse stored memories (hivemind memory list)
   project   print this directory's project name, used to scope memory
   daemon    manage the local hivemindd (start|stop|status)
   hook      Claude Code PreToolUse integration (claude|install|print)
