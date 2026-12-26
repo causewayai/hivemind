@@ -65,12 +65,18 @@ func (s *Server) handleMemoryQuery(ctx context.Context, in MemoryQueryInput) (*M
 // same session-isolation rule as the semantic path (own session scope + all
 // user scope).
 func (s *Server) structuredQuery(in MemoryQueryInput) (*MemoryQueryOutput, error) {
-	own, err := s.store.ListMemories(store.ListFilter{
-		Scope: "session", SessionID: in.SessionID,
-		Tags: in.Tags, Source: in.Source, ExternalID: in.ExternalID, Limit: in.TopK,
-	})
-	if err != nil {
-		return nil, err
+	// ListMemories reads an empty SessionID as "any session", so only ask for
+	// session entries when the caller has one.
+	var own []*store.MemoryEntry
+	if in.SessionID != "" {
+		var err error
+		own, err = s.store.ListMemories(store.ListFilter{
+			Scope: "session", SessionID: in.SessionID,
+			Tags: in.Tags, Source: in.Source, ExternalID: in.ExternalID, Limit: in.TopK,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	shared, err := s.store.ListMemories(store.ListFilter{
 		Scope: "user",

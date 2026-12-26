@@ -138,3 +138,20 @@ func TestMemoryQuery_StructuredMissIsEmptyNotError(t *testing.T) {
 		t.Fatalf("expected no results, got %+v", out.Results)
 	}
 }
+
+func TestMemoryQuery_EmptySessionIDSeesNoSessionEntries(t *testing.T) {
+	s := openMCPTestStore(t)
+	w := New(s, embedding.NewHashProvider(8))
+	if _, err := w.handleMemoryWrite(context.Background(), MemoryWriteInput{
+		SessionID: "sess-B", Content: "B private", Source: "hb",
+	}); err != nil {
+		t.Fatalf("write error = %v", err)
+	}
+	out, err := w.handleMemoryQuery(context.Background(), MemoryQueryInput{SessionID: ""})
+	if err != nil {
+		t.Fatalf("handleMemoryQuery() error = %v", err)
+	}
+	if len(out.Results) != 0 {
+		t.Fatalf("leaked session-scope entries: %+v", out.Results)
+	}
+}
