@@ -18,6 +18,7 @@ import (
 	"github.com/causewayai/hivemind/internal/cilog/retention"
 	"github.com/causewayai/hivemind/internal/config"
 	"github.com/causewayai/hivemind/internal/embedding"
+	"github.com/causewayai/hivemind/internal/ghcheck"
 	"github.com/causewayai/hivemind/internal/mcpserver"
 	"github.com/causewayai/hivemind/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -64,6 +65,11 @@ func run() error {
 	return serve(ctx, cfg)
 }
 
+// newServer bounds how long a client may take over its request headers.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+}
+
 // serve runs the daemon until ctx is cancelled, then shuts down gracefully.
 func serve(ctx context.Context, cfg *config.Config) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -103,11 +109,16 @@ func serve(ctx context.Context, cfg *config.Config) error {
 
 	if cfg.CILogCleanupEnabled {
 		go retention.RunTicker(ctx, s, retention.TickerConfig{
-			Dir: cfg.CILogDir, MaxAge: cfg.CILogMaxAge, MaxSize: cfg.CILogMaxSize, Interval: time.Hour,
+			Dir: cfg.CILogDir, GHCacheDir: cfg.GHCacheDir(),
+			MaxAge: cfg.CILogMaxAge, MaxSize: cfg.CILogMaxSize, Interval: time.Hour,
 		})
 	}
 
-	srv := &http.Server{Handler: handler}
+	mux := http.NewServeMux()
+	mux.Handle(ghcheck.Endpoint, ghcheck.NewHandler(ghcheck.GHToken, ghcheck.NewClient()))
+	mux.Handle("/", handler)
+
+	srv := newServer(mux)
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

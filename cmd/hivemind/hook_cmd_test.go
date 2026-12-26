@@ -14,6 +14,10 @@ func TestHookClaude_RewritesLogFetch(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d", code)
 	}
+	// A permission decision here would bypass the user's permission rules.
+	if strings.Contains(out.String(), `"permissionDecision":`) || strings.Contains(out.String(), `"decision":`) {
+		t.Fatalf("hook must not decide permission: %s", out.String())
+	}
 	var resp struct {
 		HookSpecificOutput struct {
 			UpdatedInput map[string]any `json:"updatedInput"`
@@ -22,7 +26,7 @@ func TestHookClaude_RewritesLogFetch(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
 		t.Fatalf("bad JSON: %v\n%s", err, out.String())
 	}
-	if resp.HookSpecificOutput.UpdatedInput["command"] != "hivemind ci-logs run view 42 --log -R o/r" {
+	if resp.HookSpecificOutput.UpdatedInput["command"] != "hivemind gh run view 42 --log -R o/r" {
 		t.Fatalf("wrong rewrite: %v", resp.HookSpecificOutput.UpdatedInput)
 	}
 	if resp.HookSpecificOutput.UpdatedInput["description"] != "logs" {

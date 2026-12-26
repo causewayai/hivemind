@@ -1,11 +1,12 @@
-// Package retention is the store-dependent CI-log cache retention sweep and
-// hourly ticker. It lives apart from internal/cilog — which stays pure
+// Package retention is the store-dependent retention sweep and hourly ticker
+// for the CI-log and gh caches. It lives apart from internal/cilog — which stays pure
 // (stdlib only) — so the hivemind client CLI can import the CI-log vocabulary
 // without transitively linking internal/store and its sqlite-vec cgo
 // dependency. Only hivemindd imports this package.
 package retention
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -44,21 +45,7 @@ func Sweep(s *store.Store, dir string, maxAge time.Duration, maxSize int64, now 
 
 	var files []logFile
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		if d.IsDir() || filepath.Ext(path) != ".log" {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		files = append(files, logFile{path: path, size: info.Size(), modTime: info.ModTime()})
-		return nil
+		return addLog(&files, path, d, err)
 	})
 	if err != nil {
 		return res, err
@@ -99,6 +86,29 @@ func Sweep(s *store.Store, dir string, maxAge time.Duration, maxSize int64, now 
 		}
 	}
 	return res, nil
+}
+
+// addLog is Sweep's fs.WalkDirFunc: it appends path to files if it is a log. A
+// file that goes away during the walk is not an error.
+func addLog(files *[]logFile, path string, d fs.DirEntry, err error) error {
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if d.IsDir() || filepath.Ext(path) != ".log" {
+		return nil
+	}
+	info, err := d.Info()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	*files = append(*files, logFile{path: path, size: info.Size(), modTime: info.ModTime()})
+	return nil
 }
 
 func deleteLog(s *store.Store, f logFile, res *SweepResult) error {

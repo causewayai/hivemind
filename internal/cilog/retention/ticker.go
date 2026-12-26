@@ -5,30 +5,43 @@ import (
 	"log"
 	"time"
 
+	"github.com/causewayai/hivemind/internal/ghcache"
 	"github.com/causewayai/hivemind/internal/store"
 )
 
 // TickerConfig parameterizes RunTicker. Interval is injectable so tests need
 // not wait an hour; the daemon passes time.Hour.
 type TickerConfig struct {
-	Dir      string
-	MaxAge   time.Duration
-	MaxSize  int64
-	Interval time.Duration
+	Dir string // the CI log cache
+	// GHCacheDir is the gh cache; empty means there is none.
+	GHCacheDir string
+	MaxAge     time.Duration
+	MaxSize    int64 // applies to each cache separately
+	Interval   time.Duration
 }
 
-// RunTicker runs one retention Sweep immediately, then again every
-// cfg.Interval, until ctx is cancelled. Sweep errors are logged, not fatal.
+// RunTicker sweeps both caches immediately, then again every cfg.Interval,
+// until ctx is cancelled. Errors are logged, not fatal.
 func RunTicker(ctx context.Context, s *store.Store, cfg TickerConfig) {
 	sweep := func() {
-		res, err := Sweep(s, cfg.Dir, cfg.MaxAge, cfg.MaxSize, time.Now())
-		if err != nil {
-			log.Printf("ci-log sweep error: %v", err)
-			return
+		for _, dir := range []string{cfg.Dir, cfg.GHCacheDir} {
+			if dir == "" {
+				continue
+			}
+			res, err := Sweep(s, dir, cfg.MaxAge, cfg.MaxSize, time.Now())
+			if err != nil {
+				log.Printf("cache sweep error in %s: %v", dir, err)
+				continue
+			}
+			if res.FilesDeleted > 0 {
+				log.Printf("cache sweep %s: removed %d files (%d bytes), %d memory entries",
+					dir, res.FilesDeleted, res.BytesDeleted, res.EntriesDeleted)
+			}
 		}
-		if res.FilesDeleted > 0 {
-			log.Printf("ci-log sweep: removed %d files (%d bytes), %d memory entries",
-				res.FilesDeleted, res.BytesDeleted, res.EntriesDeleted)
+		if cfg.GHCacheDir != "" {
+			if err := (ghcache.Cache{Root: cfg.GHCacheDir}).Prune(); err != nil {
+				log.Printf("gh cache prune error: %v", err)
+			}
 		}
 	}
 

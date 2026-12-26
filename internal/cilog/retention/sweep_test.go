@@ -1,6 +1,8 @@
 package retention
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -145,5 +147,29 @@ func TestSweep_NonPositiveLimitsAreNoOp(t *testing.T) {
 	}
 	if e, _ := s.GetMemoryByExternalID(cilog.Source, "o/r#2", "user"); e == nil {
 		t.Error("entry for log b wrongly deleted under non-positive limits")
+	}
+}
+
+// failingEntry is a file whose Info fails.
+type failingEntry struct {
+	fs.DirEntry
+	err error
+}
+
+func (failingEntry) IsDir() bool                  { return false }
+func (e failingEntry) Info() (fs.FileInfo, error) { return nil, e.err }
+
+// gh cache entries are replaced while the sweep walks them.
+func TestAddLog_FileGoneDuringWalk(t *testing.T) {
+	var files []logFile
+	gone := &fs.PathError{Op: "lstat", Path: "stdout.log", Err: fs.ErrNotExist}
+	if err := addLog(&files, "stdout.log", failingEntry{err: gone}, nil); err != nil {
+		t.Errorf("vanished file failed the sweep: %v", err)
+	}
+	if len(files) != 0 {
+		t.Errorf("vanished file listed: %v", files)
+	}
+	if err := addLog(&files, "stdout.log", failingEntry{err: fs.ErrPermission}, nil); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("err = %v, want permission error", err)
 	}
 }

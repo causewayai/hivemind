@@ -106,3 +106,15 @@ func TestConfig_CILogOverrides(t *testing.T) {
 		t.Error("HIVEMIND_CI_LOG_CLEANUP=off must disable cleanup")
 	}
 }
+
+func TestConfig_GHCacheDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HIVEMIND_DATA_DIR", filepath.Join(dir, "hivemind.db"))
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got, want := cfg.GHCacheDir(), filepath.Join(dir, "gh-cache"); got != want {
+		t.Errorf("GHCacheDir() = %q, want %q", got, want)
+	}
+}

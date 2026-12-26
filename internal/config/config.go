@@ -33,6 +33,9 @@ func (c *Config) PortFilePath() string { return filepath.Join(c.RuntimeDir(), "d
 // PIDFilePath is where the daemon records its process ID.
 func (c *Config) PIDFilePath() string { return filepath.Join(c.RuntimeDir(), "daemon.pid") }
 
+// GHCacheDir holds saved `hivemind gh` answers.
+func (c *Config) GHCacheDir() string { return filepath.Join(c.RuntimeDir(), "gh-cache") }
+
 // Load reads Config from HIVEMIND_DATA_DIR, HIVEMIND_PORT, and
 // HIVEMIND_EMBEDDING_DIM, falling back to defaults for any unset variable.
 func Load() (*Config, error) {
