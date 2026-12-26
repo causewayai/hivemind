@@ -4,9 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # New advisories appear without a commit. Only the checks job runs then.
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -51,3 +59,21 @@ jobs:
       - name: Build binaries
         run: make build
         shell: bash
+
+  # Checks that need only one platform. They are steps of one job to share its
+  # checkout and setup.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+
+      - name: Pre-fetch modules (so CGO_CFLAGS path resolution has something to resolve)
+        run: go mod download
+
+      - name: Vulnerabilities (govulncheck)
+        run: make vuln
