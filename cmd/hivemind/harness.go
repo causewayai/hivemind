@@ -17,11 +17,19 @@ type harness struct {
 	// hook installs the session-start hook and returns its file. Nil if the
 	// harness has none.
 	hook func() (string, error)
+	// note is printed once setup is done.
+	note string
 }
 
 // harnesses finds each supported harness's files, by the name given to setup.
 var harnesses = map[string]func() (harness, error){
-	"claude": claudeHarness,
+	"antigravity": antigravityHarness,
+	"cursor":      cursorHarness,
+	"opencode":    openCodeHarness,
+	"gemini":      geminiHarness,
+	"codex":       codexHarness,
+	"claude":      claudeHarness,
+	"copilot":     copilotHarness,
 }
 
 func claudeHarness() (harness, error) {
