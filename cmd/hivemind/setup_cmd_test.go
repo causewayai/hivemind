@@ -149,3 +149,33 @@ func TestSetup_WarnsAboutAnOlderDaemon(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, said)
 	}
 }
+
+func TestMemoryRules_NameNoSingleHarnessAsSource(t *testing.T) {
+	if strings.Contains(memoryRules, `source: "claude-code"`) {
+		t.Error("another harness reading this would record itself as Claude Code")
+	}
+	for _, name := range []string{"claude-code", "copilot-cli", "codex", "gemini-cli", "antigravity", "opencode", "cursor"} {
+		if !strings.Contains(memoryRules, name) {
+			t.Errorf("no source name for %s", name)
+		}
+	}
+}
+
+func TestSetup_ChangesNothingIfAConfigIsUnreadable(t *testing.T) {
+	added := fakeClaude(t)
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("HIVEMIND_DATA_DIR", filepath.Join(dir, "hivemind.db"))
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := runSetup([]string{"claude"}); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "CLAUDE.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("CLAUDE.md was touched: %v", err)
+	}
+	if len(*added) != 0 {
+		t.Errorf("claude calls = %q", *added)
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,7 +19,14 @@ func runHook(args []string) int {
 	case "claude":
 		return runHookClaude(os.Stdin, os.Stdout)
 	case "session-start":
-		return runHookSessionStart(os.Stdin, os.Stdout)
+		flags := flag.NewFlagSet("hook session-start", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		format := flags.String("format", "claude-code", "the harness to answer")
+		if flags.Parse(args[1:]) != nil || sessionStartFormats[*format] == nil {
+			fmt.Fprintln(os.Stderr, "usage: hivemind hook session-start [--format <harness>]")
+			return 1
+		}
+		return runHookSessionStart(os.Stdin, os.Stdout, *format)
 	case "install":
 		return runHookInstall(args[1:])
 	case "print":

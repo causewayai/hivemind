@@ -77,7 +77,7 @@ commands:
   gh        run gh with a revalidating cache (see: hivemind gh issue view 1)
   memory    browse stored memories (hivemind memory list)
   project   print this directory's project name, used to scope memory
-  setup     connect Claude Code to hivemind memory
+  setup     connect an agent harness to hivemind memory
   daemon    manage the local hivemindd (start|stop|status)
   hook      Claude Code PreToolUse integration (claude|install|print)
   version   print version`

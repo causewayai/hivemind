@@ -22,22 +22,21 @@ const (
 	sessionStartWait = 5 * time.Second
 )
 
-// runHookSessionStart implements Claude Code's SessionStart contract: it adds
-// a short list of the project's memories to the session's context. It never
-// fails: with no daemon, or nothing to show, it prints nothing.
-func runHookSessionStart(r io.Reader, w io.Writer) int {
-	var payload struct {
-		CWD string `json:"cwd"`
-	}
+// runHookSessionStart implements the session-start hook: it adds a short list
+// of the project's memories to the session's context, shaped for the harness
+// named by format. It never fails: with no daemon, or nothing to show, it
+// prints nothing.
+func runHookSessionStart(r io.Reader, w io.Writer, format string) int {
 	raw, err := io.ReadAll(io.LimitReader(r, 1<<20))
-	if err != nil || json.Unmarshal(raw, &payload) != nil || payload.CWD == "" {
-		payload.CWD = "."
+	dir := "."
+	if err == nil {
+		dir = sessionStartDir(raw)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sessionStartWait)
 	defer cancel()
 
 	done := make(chan string, 1)
-	go func() { done <- sessionMemories(ctx, payload.CWD) }()
+	go func() { done <- sessionMemories(ctx, dir) }()
 	var text string
 	select {
 	case text = <-done:
@@ -46,15 +45,49 @@ func runHookSessionStart(r io.Reader, w io.Writer) int {
 	if text == "" {
 		return 0
 	}
-	if err := json.NewEncoder(w).Encode(map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":     "SessionStart",
-			"additionalContext": text,
-		},
-	}); err != nil {
+	if err := json.NewEncoder(w).Encode(sessionStartFormats[format](text)); err != nil {
 		fmt.Fprintf(os.Stderr, "[hivemind hook] encode: %v\n", err)
 	}
 	return 0
+}
+
+func claudeReply(text string) any {
+	return map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "SessionStart", "additionalContext": text,
+	}}
+}
+
+// sessionStartFormats shapes the list as each harness's hook expects it.
+var sessionStartFormats = map[string]func(string) any{
+	"claude-code": claudeReply,
+	"codex":       claudeReply,
+	"gemini-cli":  claudeReply,
+	"copilot-cli": func(t string) any { return map[string]any{"additionalContext": t} },
+	"cursor":      func(t string) any { return map[string]any{"additional_context": t} },
+	"antigravity": func(t string) any {
+		return map[string]any{"injectSteps": []any{
+			map[string]any{"systemMessage": map[string]any{"systemMessage": t}},
+		}}
+	},
+}
+
+// sessionStartDir is the session's directory, under whichever name the harness
+// sends it.
+func sessionStartDir(raw []byte) string {
+	var p struct {
+		CWD   string   `json:"cwd"`
+		Roots []string `json:"workspace_roots"`
+		Paths []string `json:"workspacePaths"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return "."
+	}
+	for _, dir := range append(append([]string{p.CWD}, p.Roots...), p.Paths...) {
+		if dir != "" {
+			return dir
+		}
+	}
+	return "."
 }
 
 // sessionMemories starts the daemon if need be, so that the session's MCP
