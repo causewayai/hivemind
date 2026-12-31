@@ -50,6 +50,23 @@ func TestMCP_SessionIDOnlyRequiredForSessionWrites(t *testing.T) {
 	}
 }
 
+func TestMCP_QueryWithoutSessionIDReturnsOnlyUserMemories(t *testing.T) {
+	call := connectTestDaemon(t)
+	call("memory_write", map[string]any{"content": "shared note", "source": "t", "scope": "user"})
+	call("memory_write", map[string]any{"content": "private note", "source": "t", "session_id": "s"})
+
+	for name, args := range map[string]map[string]any{
+		"keyword":    {"query": "note"},
+		"structured": {},
+	} {
+		res := call("memory_query", args)
+		raw, _ := json.Marshal(res.StructuredContent)
+		if res.IsError || !strings.Contains(string(raw), "shared note") || strings.Contains(string(raw), "private note") {
+			t.Errorf("%s: error = %v, results = %s", name, res.IsError, raw)
+		}
+	}
+}
+
 func TestMCP_QueryResultsAreSnakeCase(t *testing.T) {
 	call := connectTestDaemon(t)
 	call("memory_write", map[string]any{"session_id": "s", "content": "hello", "source": "t", "tags": []string{"a"}})

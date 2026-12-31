@@ -28,6 +28,8 @@ const memoryRules = rulesStart + `
 You have memory that lasts between sessions and is shared by the agents on this
 machine, through the ` + "`hivemind`" + ` MCP tools.
 
+- If your harness loads tool schemas only on request, load ` + "`memory_query`" + ` and ` + "`memory_write`" + ` before first
+  calling them.
 - Name the project by running ` + "`hivemind project`" + ` once, and pass it as ` + "`project`" + `.
 - Before starting a task, and before asking the user something they may have
   told an agent before, call ` + "`memory_query`" + `. It matches words, not meaning, so

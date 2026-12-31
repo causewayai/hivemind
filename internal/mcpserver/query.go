@@ -17,7 +17,7 @@ import (
 // external_id / tags / source filters, newest first. This is the "do I already
 // have run X cached?" path — see the CI log ingestion design doc.
 type MemoryQueryInput struct {
-	SessionID  string   `json:"session_id" jsonschema:"the calling harness's session identifier"`
+	SessionID  string   `json:"session_id,omitempty" jsonschema:"the calling harness's session identifier; without it only user-scope memories are returned"`
 	Query      string   `json:"query,omitempty" jsonschema:"free text for keyword search: matches entries sharing words with it; omit for an exact structured lookup"`
 	Tags       []string `json:"tags,omitempty"`
 	Source     string   `json:"source,omitempty"`

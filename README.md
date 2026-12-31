@@ -194,10 +194,12 @@ Point your MCP client at `http://127.0.0.1:8420/` using the Streamable HTTP
 transport. The daemon is **stateless** (no session cookies/headers to
 manage) — every tool call is a self-contained JSON-RPC request.
 
-You are responsible for generating and passing a `session_id` on every
-`memory_write`/`memory_query` call. This is how the daemon knows which
-harness session a memory belongs to and enforces the isolation described
-below — it is not derived from the MCP transport session. Use any string
+You are responsible for generating a `session_id` and passing it on
+`memory_write`/`memory_query` calls. It is required for `session`-scope writes,
+and without it a query returns only `user`-scope memories. This is how the
+daemon knows which harness session a memory belongs to and enforces the
+isolation described below — it is not derived from the MCP transport session.
+Use any string
 that's stable for the lifetime of your harness session (e.g. a UUID
 generated once at startup).
 
@@ -399,7 +401,7 @@ have X cached?" path.
 
 | Field | Required | Description |
 |---|---|---|
-| `session_id` | yes | Your harness session's identifier |
+| `session_id` | no | Your harness session's identifier; without it only `user`-scope memories are returned |
 | `query` | no | Free text; matches entries sharing words with it; omit for an exact structured lookup |
 | `tags` | no | Only return entries with at least one of these tags |
 | `source` | no | Only return entries written by this source |
