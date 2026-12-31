@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-dark.svg">
+  <img alt="Hivemind" src="docs/brand/lockup.svg" height="72">
+</picture>
+
 # Hivemind (Local Edition)
 
 Hivemind gives AI harnesses a persistent, queryable memory store — a place to
