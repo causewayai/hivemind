@@ -113,6 +113,12 @@ func TestMemoryRules_AskForAUniqueSessionID(t *testing.T) {
 	}
 }
 
+func TestMemoryRules_SayToLoadDeferredToolsFirst(t *testing.T) {
+	if !strings.Contains(memoryRules, "load `memory_query` and `memory_write`") {
+		t.Error("agents that call a tool before its schema is loaded get the arguments wrong")
+	}
+}
+
 // A daemon from before an upgrade keeps running; setup has to say so.
 func TestSetup_WarnsAboutAnOlderDaemon(t *testing.T) {
 	fakeClaude(t)
