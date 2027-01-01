@@ -143,3 +143,11 @@ searches them, both unused until semantic search (#20) re-indexes.
 
 FTS5 needs the `sqlite_fts5` build tag. Once a database has the triggers, an
 older `hivemindd` without FTS5 can no longer write to it.
+
+---
+
+## Local embedding model
+
+The daemon will embed text itself, in pure Go, with a downloaded
+`all-MiniLM-L6-v2` (384 values). The measurements, and what is not verified, are
+in [`plans/2027-01-01-embedding-model-decision.md`](plans/2027-01-01-embedding-model-decision.md).

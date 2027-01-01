@@ -1,0 +1,94 @@
+# Temporary, for the local embedding model trial (issue #19): builds and runs
+# trial/embedding on the four release targets. Delete it with the trial once
+# semantic search (issue #20) is built.
+name: Embedding trial
+
+on:
+  pull_request:
+    paths:
+      - 'trial/**'
+      - '.github/workflows/embedding-trial.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macos-arm64
+            ort: onnxruntime-osx-arm64-1.23.2.tgz
+            lib: libonnxruntime.1.23.2.dylib
+          - os: macos-15-intel
+            name: macos-amd64
+            ort: onnxruntime-osx-x86_64-1.23.2.tgz
+            lib: libonnxruntime.1.23.2.dylib
+          - os: ubuntu-latest
+            name: linux-amd64
+            ort: onnxruntime-linux-x64-1.23.2.tgz
+            lib: libonnxruntime.so.1.23.2
+          - os: windows-latest
+            name: windows-amd64
+            ort: onnxruntime-win-x64-1.23.2.zip
+            lib: onnxruntime.dll
+    runs-on: ${{ matrix.os }}
+    name: trial (${{ matrix.name }})
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+          cache-dependency-path: trial/embedding/go.sum
+
+      - name: Configure MinGW GCC (Windows only)
+        if: runner.os == 'Windows'
+        run: echo "C:\Strawberry\c\bin" >> $env:GITHUB_PATH
+        shell: pwsh
+
+      - name: Download the model and ONNX Runtime
+        run: |
+          trial/embedding/fetch.sh "$RUNNER_TEMP/models" all-MiniLM-L6-v2 all-MiniLM-L6-v2-int8
+          mkdir -p "$RUNNER_TEMP/ort"
+          cd "$RUNNER_TEMP/ort"
+          curl -fsSLO "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/${{ matrix.ort }}"
+          case "${{ matrix.ort }}" in
+            *.zip) unzip -q "${{ matrix.ort }}" ;;
+            *) tar -xzf "${{ matrix.ort }}" ;;
+          esac
+          root=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
+          name="${{ matrix.ort }}"
+          name=${name%.tgz}
+          echo "HIVEMIND_TRIAL_MODELS=$root/models" >> "$GITHUB_ENV"
+          echo "HIVEMIND_TRIAL_ORT=$root/ort/${name%.zip}/lib/${{ matrix.lib }}" >> "$GITHUB_ENV"
+
+      - name: Test
+        working-directory: trial/embedding
+        run: |
+          go mod download
+          (cd ../.. && go mod download)
+          CGO_CFLAGS="-I$(cd ../.. && go list -m -f '{{.Dir}}' github.com/mattn/go-sqlite3 | tr '\\' '/')"
+          export CGO_CFLAGS CGO_ENABLED=1
+          go test -tags sqlite_fts5 -v ./...
+          EXE=$(go env GOEXE)
+          go build -tags sqlite_fts5 -o "$RUNNER_TEMP/measure$EXE" ./cmd/measure
+
+      - name: Build hivemindd with each provider, run it, and measure
+        run: |
+          EXE=$(go env GOEXE)
+          export EXE
+          trial/embedding/build.sh "$RUNNER_TEMP/bin"
+          ls -l "$RUNNER_TEMP/bin"
+          for v in go ort; do
+            HIVEMIND_TRIAL_EMBED="$HIVEMIND_TRIAL_MODELS/all-MiniLM-L6-v2" "$RUNNER_TEMP/bin/hivemindd-$v$EXE" --version
+            "$RUNNER_TEMP/measure$EXE" -provider "$v" -models "$HIVEMIND_TRIAL_MODELS" -ort "$HIVEMIND_TRIAL_ORT" -soak 200
+            "$RUNNER_TEMP/measure$EXE" -provider "$v" -model all-MiniLM-L6-v2-int8 -models "$HIVEMIND_TRIAL_MODELS" -ort "$HIVEMIND_TRIAL_ORT" -soak 200
+          done
