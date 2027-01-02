@@ -94,8 +94,5 @@ func removeHook(path, event, command string) error {
 	if len(hooks) == 0 {
 		delete(root, "hooks")
 	}
-	if err := writeConfig(path, root); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
+	return writeConfig(path, root)
 }
