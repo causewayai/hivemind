@@ -92,7 +92,10 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		cancel()
 		background.Wait()
 	}()
-	background.Go(func() { runSemantic(ctx, s, embedder) })
+	if err := os.MkdirAll(cfg.RuntimeDir(), 0o755); err != nil {
+		return fmt.Errorf("runtime dir: %w", err)
+	}
+	background.Go(func() { runSemantic(ctx, s, embedder, cfg.SemanticErrorPath()) })
 	mcpSrv := buildMCPServer(s, embedder)
 	handler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return mcpSrv },
@@ -106,9 +109,6 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	if err := os.MkdirAll(cfg.RuntimeDir(), 0o755); err != nil {
-		return fmt.Errorf("runtime dir: %w", err)
-	}
 	if err := os.WriteFile(cfg.PortFilePath(), []byte(strconv.Itoa(port)), 0o644); err != nil {
 		return fmt.Errorf("write port file: %w", err)
 	}

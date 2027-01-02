@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -95,5 +96,67 @@ func TestEarlierDatabasesAreBackfilled(t *testing.T) {
 		if pending, err := s.ListUnembedded(testModel, 0, 10); err != nil || len(pending) != 4 {
 			t.Errorf("%s: pending = %+v, %v", fixture, pending, err)
 		}
+	}
+}
+
+// Entries found by both searches must not push the best of either one out.
+func TestTheBestOfEitherSearchSurvivesFusion(t *testing.T) {
+	s := openTestStore(t, 8)
+	add := func(content string, axis int) string {
+		t.Helper()
+		e, err := s.CreateMemory(CreateMemoryInput{Content: content, Scope: "user", Source: "t", SourceType: "harness"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if axis >= 0 {
+			// Near the query vector, the further the greater the axis.
+			v := modelVector(0)
+			v[1] = float32(axis) * 0.01
+			if err := s.SetModelVector(e.ID, content, testModel, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e.ID
+	}
+	meaning := add("unrelated words", 0)
+	word := add("apple apple apple", -1)
+	for i := 1; i <= 20; i++ {
+		add(fmt.Sprintf("apple and quite a lot of other filler text number %d", i), i)
+	}
+
+	found, err := s.Search(SearchInput{Text: "apple", Vector: modelVector(0), Model: testModel, TopK: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range found {
+		got[e.ID] = true
+	}
+	if !got[meaning] || !got[word] {
+		t.Errorf("best by meaning found: %v, best by word found: %v", got[meaning], got[word])
+	}
+}
+
+// A dump and reload renumbers the rows of memory_entries, whose key is not its
+// rowid.
+func TestModelVectorSurvivesRenumberedRows(t *testing.T) {
+	s := openTestStore(t, 8)
+	first := addWithVectors(t, s)
+	second := addWithVectors(t, s)
+	if err := s.SetModelVector(second.ID, "a", testModel, modelVector(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMemory(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE memory_entries SET rowid = rowid + 100`); err != nil {
+		t.Fatal(err)
+	}
+	found, err := s.Search(SearchInput{Text: "zzz", Vector: modelVector(1), Model: testModel})
+	if err != nil || len(found) != 1 || found[0].ID != second.ID {
+		t.Fatalf("found = %+v, %v", found, err)
+	}
+	if pending, err := s.ListUnembedded(testModel, 0, 10); err != nil || len(pending) != 0 {
+		t.Errorf("pending = %+v, %v", pending, err)
 	}
 }

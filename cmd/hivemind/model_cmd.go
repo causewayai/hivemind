@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"strings"
 
+	"github.com/mattn/go-isatty"
+
 	"github.com/causewayai/hivemind/internal/embedding"
 )
 
@@ -24,9 +26,9 @@ var (
 	atTerminal           = func() bool { return isTerminal(os.Stdin) && isTerminal(os.Stdout) }
 )
 
+// isTerminal includes the pipes that Git Bash uses for its terminal.
 func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())
 }
 
 // modelDir is where the daemon looks for the model.
@@ -40,6 +42,16 @@ func semanticOff() string {
 	return "semantic search is off: run `hivemind model download` to turn it on"
 }
 
+// semanticFailing is what the running daemon says is wrong with semantic search,
+// or "".
+func semanticFailing() string {
+	b, err := os.ReadFile(semanticErrorPath())
+	if err != nil {
+		return ""
+	}
+	return "semantic search is failing: " + string(b)
+}
+
 func runModel(args []string) int {
 	yes := len(args) == 2 && args[1] == "--yes"
 	if len(args) == 0 || args[0] != "download" || len(args) > 2 || (len(args) == 2 && !yes) {
@@ -50,7 +62,12 @@ func runModel(args []string) int {
 		fmt.Printf("%s is already downloaded, in %s\n", modelSpec.ID, modelDir())
 		return 0
 	}
-	return offerModel(yes)
+	code := offerModel(yes)
+	if code == 0 {
+		// An older daemon would not pick the model up.
+		warnIfDaemonIsOld(context.Background())
+	}
+	return code
 }
 
 // offerModel says what would be downloaded, and downloads it only if yes is set

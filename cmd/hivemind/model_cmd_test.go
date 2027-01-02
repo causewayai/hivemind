@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -102,5 +103,29 @@ func TestSetupOffersTheModelOnlyAtATerminal(t *testing.T) {
 		if code := runSetup([]string{"claude"}); code != 0 || requests.Load() != tc.want {
 			t.Fatalf("terminal %v, typed %q: exit %d, %d requests", tc.terminal, tc.typed, code, requests.Load())
 		}
+	}
+}
+
+func TestTheNullDeviceIsNotATerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if isTerminal(f) {
+		t.Errorf("%s is taken for a terminal", os.DevNull)
+	}
+}
+
+func TestStatusReadsWhySemanticSearchFails(t *testing.T) {
+	t.Setenv("HIVEMIND_DATA_DIR", t.TempDir()+"/hivemind.db")
+	if got := semanticFailing(); got != "" {
+		t.Errorf("with no error file: %q", got)
+	}
+	if err := os.WriteFile(semanticErrorPath(), []byte("cannot parse the model"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := semanticFailing(); !strings.Contains(got, "cannot parse the model") {
+		t.Errorf("got %q", got)
 	}
 }

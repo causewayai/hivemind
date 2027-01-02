@@ -47,7 +47,8 @@ test:
 
 # Runs the real embedding model, whose files must already be there (`hivemind
 # model download`). It shows that its vectors have not changed.
-export HIVEMIND_MODEL_DIR ?= $(HOME)/.hivemind/models
+data_dir = $(if $(HIVEMIND_DATA_DIR),$(abspath $(dir $(HIVEMIND_DATA_DIR))),$(HOME)/.hivemind)
+export HIVEMIND_MODEL_DIR ?= $(data_dir)/models
 model-check:
 	go test -count=1 -tags 'sqlite_fts5 modelfiles' ./internal/localmodel
 

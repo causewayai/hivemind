@@ -35,6 +35,11 @@ func (c *Config) PortFilePath() string { return filepath.Join(c.RuntimeDir(), "d
 // PIDFilePath is where the daemon records its process ID.
 func (c *Config) PIDFilePath() string { return filepath.Join(c.RuntimeDir(), "daemon.pid") }
 
+// SemanticErrorPath is where the daemon records why semantic search is failing.
+func (c *Config) SemanticErrorPath() string {
+	return filepath.Join(c.RuntimeDir(), "semantic.error")
+}
+
 // ModelsDir holds downloaded embedding models.
 func (c *Config) ModelsDir() string { return filepath.Join(c.RuntimeDir(), "models") }
 

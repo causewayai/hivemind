@@ -9,6 +9,7 @@ require (
 	github.com/gomlx/gomlx v0.28.57
 	github.com/gomlx/onnx-gomlx v0.5.54
 	github.com/google/uuid v1.6.0
+	github.com/mattn/go-isatty v0.0.24
 	github.com/mattn/go-sqlite3 v1.14.22
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 )

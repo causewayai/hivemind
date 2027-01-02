@@ -29,7 +29,9 @@ func runDaemonCmd(args []string) int {
 		return 0
 	case "status":
 		code := 1
+		var failing string
 		if daemonRunning(ctx) {
+			failing = semanticFailing()
 			port, _ := readDaemonPort()
 			fmt.Printf("running (127.0.0.1:%d)\n", port)
 			code = 0
@@ -38,6 +40,8 @@ func runDaemonCmd(args []string) int {
 		}
 		if off := semanticOff(); off != "" {
 			fmt.Println(off)
+		} else if failing != "" {
+			fmt.Println(failing)
 		}
 		return code
 	case "stop":

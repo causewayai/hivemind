@@ -35,8 +35,10 @@ const (
 	modelMaxDistance = 1.25
 	// fusionPool is how far down each ranking is read before they are combined.
 	fusionPool = 50
-	// fusionK is the usual constant of reciprocal rank fusion.
-	fusionK = 60
+	// fusionK damps the lead of the top ranks in reciprocal rank fusion. It is
+	// small so that the best of either ranking stays near the top: with the usual
+	// 60, anything in both outranks everything in only one.
+	fusionK = 1
 )
 
 // stopwords are too common to say anything about what a query is after.
@@ -100,7 +102,7 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 		// Filtered before the limit, so that other projects and sessions cannot
 		// crowd out results.
 		args = append([]any{q.Model.ID, q.Model.Revision, blob, modelMaxDistance}, filterArgs...)
-		near, err := s.ids(`SELECT e.id FROM memory_model_vectors v JOIN memory_entries e ON e.rowid = v.entry_rowid
+		near, err := s.ids(`SELECT e.id FROM memory_model_vectors v JOIN memory_entries e ON e.id = v.entry_id
 			WHERE v.model = ? AND v.revision = ? AND vec_distance_L2(v.embedding, ?) <= ?`+filters+`
 			ORDER BY vec_distance_L2(v.embedding, ?), e.created_at DESC LIMIT ?`,
 			append(args, blob, depth)...)

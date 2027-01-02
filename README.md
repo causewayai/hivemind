@@ -179,7 +179,8 @@ downloading. Each file is checked against a pinned SHA-256 and saved under
 `models` in the data directory. With no terminal to ask at, nothing is
 downloaded unless you pass `--yes`.
 
-The daemon never downloads the model, and the release archives do not contain
+If it cannot load or run the model, `hivemind daemon status` says why. The
+daemon never downloads the model, and the release archives do not contain
 it. A running daemon loads it within a few seconds of its arrival and embeds the
 memories already stored, in the background. No account or key is needed, and
 text is embedded on your machine. A later release that uses another model or
@@ -352,7 +353,7 @@ other harnesses, see
 ### Managing the daemon
 
 ```bash
-hivemind daemon status   # running? which port? is semantic search off?
+hivemind daemon status   # running? which port? is semantic search off or failing?
 hivemind daemon start    # start it (also happens automatically on first use)
 hivemind daemon stop     # stop the running daemon
 ```

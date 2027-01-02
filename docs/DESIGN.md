@@ -29,7 +29,7 @@ Task 8 of `docs/plans/2026-09-04-local-daemon.md` originally implemented hybrid 
 **Fix applied:** `Store.Query` now discards vector candidates whose L2 distance exceeds `defaultMaxDistance` (currently `1.0`, an unexported constant in `internal/store/memory.go`) before structured filters run. This makes a tag match insufficient on its own — the candidate must also be semantically close.
 
 **Superseded:** search now uses a local model, with its own cutoff (see
-[Local embedding model](#local-embedding-model)). At the time, `1.0` was tuned against `HashProvider`'s output spread ([-1,1) per dimension), not any real embedding model's distance scale. When a real provider (OpenAI-compatible endpoint, etc. — see plan's "After this plan" section) is plugged in, this threshold will need recalibration, and likely should become configurable rather than a hardcoded constant.
+[Local embedding model](#local-embedding-model)). `1.0` was tuned against `HashProvider`'s output spread ([-1,1) per dimension), not any real embedding model's distance scale.
 
 **Downstream consequence for test fixtures (discovered in Task 10):** because `HashProvider` is explicitly non-semantic, two unrelated strings hash to essentially uncorrelated vectors — so a fixture that writes content like `"A's secret"` and later queries `"secret"`, expecting the write to come back, will usually fail the distance cutoff purely by hash-noise coincidence, with no bearing on the behavior actually under test (session/scope isolation, not semantic recall). The fix used in `internal/mcpserver/query_test.go` is to pin fixtures to an explicit precomputed embedding (via `MemoryWriteInput.Embedding` / `CreateMemoryInput.Embedding`) matching the query's embedding, so semantic distance is trivially satisfied and the test isolates the structural behavior it's named for. Any later test exercising `memory_query`/`Store.Query` for non-semantic purposes should follow the same pattern.
 
@@ -162,8 +162,8 @@ looks every 5 s until verified files are there. `internal/embedding` pins and
 downloads and is what the CLI imports; the runtime is apart, so the CLI does not
 carry it.
 
-**Storage.** Model vectors are in `memory_model_vectors`, keyed by entry rowid,
-with the model id and revision. It is an ordinary table searched with
+**Storage.** Model vectors are in `memory_model_vectors`, keyed by entry id
+(rowids can change), with the model id and revision. It is an ordinary table searched with
 `vec_distance_L2`, so that filters apply before the limit; a `vec0` table's
 `MATCH` picks its neighbours first. Triggers drop a vector when its entry is
 deleted or its content changes. `memory_vectors` is left as it was and holds only
@@ -175,7 +175,8 @@ since there is one connection, and saved only if the entry still holds that
 content.
 
 **Ranking.** The keyword and vector rankings, each read 50 deep, are combined by
-reciprocal rank fusion (k = 60). The vector side stops at L2 distance 1.25
+reciprocal rank fusion with k = 1, so that the best match of either one stays
+near the top (at the usual 60, anything in both outranks anything in one). The vector side stops at L2 distance 1.25
 (the hash provider's 1.0 would have dropped nearly every right answer). It does
 not separate right from wrong cleanly, so revisit it with real misses.
 `Store.Query` and its 1.0 cutoff are no longer used by the daemon.

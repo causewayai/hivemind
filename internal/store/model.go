@@ -12,21 +12,22 @@ const modelDim = 384
 
 // modelSchema holds the local model's vectors, apart from memory_vectors, which
 // keeps what callers and earlier versions stored. An ordinary table, so that the
-// triggers also work for a daemon that knows nothing of it.
+// triggers also work for a daemon that knows nothing of it. Keyed by entry id,
+// since rowids can change.
 var modelSchema = fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS memory_model_vectors (
-    entry_rowid INTEGER PRIMARY KEY,
+    entry_id    TEXT PRIMARY KEY,
     model       TEXT NOT NULL,
     revision    TEXT NOT NULL,
     embedding   BLOB NOT NULL CHECK (length(embedding) = %d)
 );
 
 CREATE TRIGGER IF NOT EXISTS memory_model_vectors_delete AFTER DELETE ON memory_entries BEGIN
-    DELETE FROM memory_model_vectors WHERE entry_rowid = old.rowid;
+    DELETE FROM memory_model_vectors WHERE entry_id = old.id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS memory_model_vectors_update AFTER UPDATE OF content ON memory_entries BEGIN
-    DELETE FROM memory_model_vectors WHERE entry_rowid = old.rowid;
+    DELETE FROM memory_model_vectors WHERE entry_id = old.id;
 END;
 `, modelDim*4)
 
@@ -47,8 +48,8 @@ func (s *Store) SetModelVector(id, content string, m Model, vec []float32) error
 		return err
 	}
 	_, err = s.db.Exec(
-		`INSERT OR REPLACE INTO memory_model_vectors (entry_rowid, model, revision, embedding)
-		 SELECT rowid, ?, ?, ? FROM memory_entries WHERE id = ? AND content = ?`,
+		`INSERT OR REPLACE INTO memory_model_vectors (entry_id, model, revision, embedding)
+		 SELECT id, ?, ?, ? FROM memory_entries WHERE id = ? AND content = ?`,
 		m.ID, m.Revision, blob, id, content,
 	)
 	return err
@@ -67,7 +68,7 @@ func (s *Store) ListUnembedded(m Model, after int64, limit int) ([]Unembedded, e
 	rows, err := s.db.Query(
 		`SELECT e.rowid, e.id, e.content FROM memory_entries e
 		 WHERE e.rowid > ? AND NOT EXISTS (SELECT 1 FROM memory_model_vectors v
-		     WHERE v.entry_rowid = e.rowid AND v.model = ? AND v.revision = ?)
+		     WHERE v.entry_id = e.id AND v.model = ? AND v.revision = ?)
 		 ORDER BY e.rowid LIMIT ?`,
 		after, m.ID, m.Revision, limit,
 	)
