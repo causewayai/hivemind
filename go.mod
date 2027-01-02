@@ -3,7 +3,7 @@ module github.com/causewayai/hivemind
 go 1.27
 
 require (
-	github.com/asg017/sqlite-vec-go-bindings v0.0.1-alpha.36
+	github.com/asg017/sqlite-vec-go-bindings v0.1.7-alpha.2
 	github.com/gomlx/compute v0.1.49
 	github.com/gomlx/go-huggingface v0.4.58
 	github.com/gomlx/gomlx v0.28.57
