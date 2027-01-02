@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/causewayai/hivemind/internal/embedding"
 	"github.com/causewayai/hivemind/internal/memapi"
+	"github.com/causewayai/hivemind/internal/semantic"
 	"github.com/causewayai/hivemind/internal/store"
 )
 
@@ -19,11 +21,15 @@ const (
 	maxBody      = 1 << 20
 )
 
-type handler struct{ store *store.Store }
+type handler struct {
+	store *store.Store
+	index semantic.Index
+}
 
-// NewHandler serves the memory API from s.
-func NewHandler(s *store.Store) http.Handler {
-	h := handler{store: s}
+// NewHandler serves the memory API from s. embedder may be nil, to search by
+// keyword only.
+func NewHandler(s *store.Store, embedder embedding.Provider) http.Handler {
+	h := handler{store: s, index: semantic.Index{Store: s, Embedder: embedder}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+memapi.Path, h.list)
 	mux.HandleFunc("GET "+memapi.Path+"/{id}", h.show)
@@ -62,7 +68,7 @@ func (h handler) list(w http.ResponseWriter, r *http.Request) {
 		err     error
 	)
 	if text := q.Get("q"); text != "" {
-		entries, err = h.store.Search(store.SearchInput{
+		entries, err = h.index.Search(r.Context(), store.SearchInput{
 			Text: text, AllSessions: true, Scope: q.Get("scope"), Project: q.Get("project"),
 			Source: q.Get("source"), Tags: q["tag"], TopK: limit,
 			SourceType: q.Get("source_type"),
@@ -98,6 +104,9 @@ func (h handler) add(w http.ResponseWriter, r *http.Request) {
 		Content: in.Content, Scope: "user", Source: "cli", SourceType: "harness",
 		Project: in.Project, Tags: in.Tags,
 	})
+	if err == nil {
+		h.index.Add(r.Context(), entry)
+	}
 	reply(w, entry, err)
 }
 

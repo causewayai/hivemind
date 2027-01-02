@@ -4,7 +4,8 @@
 # Minor and patch updates are grouped; each major update gets its own pull
 # request. Go minor and patch updates merge themselves once CI passes (the
 # automerge job in workflows/ci.yml). Everything else waits for a person, and so
-# do the SQLite libraries, which read and write what users have stored.
+# do the SQLite libraries, which read and write what users have stored, and the
+# GoMLX ones, which compute the vectors stored beside it.
 #
 # Not covered here: the Go release (govulncheck reports its vulnerabilities, see
 # `make vuln`) and the versions pinned in the Makefile and
@@ -22,8 +23,11 @@ updates:
     groups:
       go-minor-and-patch:
         update-types: [minor, patch]
-        # Each on its own, so that they do not hold the others back.
-        exclude-patterns: ['*sqlite*']
+        # Apart, so that they do not hold the others back.
+        exclude-patterns: ['*sqlite*', '*gomlx*']
+      # Released to fit each other, so updated together.
+      gomlx:
+        patterns: ['*gomlx*']
 
   - package-ecosystem: github-actions
     directory: /

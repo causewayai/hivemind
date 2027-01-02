@@ -43,6 +43,8 @@ func dispatch(args []string) int {
 		return 0
 	case "memory":
 		return runMemory(args[1:])
+	case "model":
+		return runModel(args[1:])
 	case "setup":
 		return runSetup(args[1:])
 	case "daemon":
@@ -77,6 +79,7 @@ commands:
   gh        run gh with a revalidating cache (see: hivemind gh issue view 1)
   memory    browse stored memories (hivemind memory list)
   project   print this directory's project name, used to scope memory
+  model     download the model for semantic search (model download)
   setup     connect an agent harness to hivemind memory
   daemon    manage the local hivemindd (start|stop|status)
   hook      Claude Code PreToolUse integration (claude|install|print)

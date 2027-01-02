@@ -14,7 +14,8 @@ import (
 
 const setupUsage = `usage: hivemind setup claude
 connects Claude Code to hivemind: registers the MCP server for your user,
-adds memory rules to CLAUDE.md and a session start hook to settings.json. Safe to run again. CLAUDE_CONFIG_DIR is
+adds memory rules to CLAUDE.md and a session start hook to settings.json. At a
+terminal it also offers to download the model for semantic search. Safe to run again. CLAUDE_CONFIG_DIR is
 honored, as Claude Code honors it.`
 
 const (
@@ -32,8 +33,8 @@ machine, through the ` + "`hivemind`" + ` MCP tools.
   calling them.
 - Name the project by running ` + "`hivemind project`" + ` once, and pass it as ` + "`project`" + `.
 - Before starting a task, and before asking the user something they may have
-  told an agent before, call ` + "`memory_query`" + `. It matches words, not meaning, so
-  try a few wordings.
+  told an agent before, call ` + "`memory_query`" + `. Without its local model it matches
+  words, not meaning, so try a few wordings.
 - When you learn something a later session would need (a decision, a preference,
   a surprise about how things work), call ` + "`memory_write`" + ` with ` + "`scope: \"user\"`" + `,
   the project, and as ` + "`source`" + ` the harness you are running in: ` + "`claude-code`" + `,
@@ -95,6 +96,11 @@ func runSetup(args []string) int {
 			return 1
 		}
 		fmt.Printf("the session start hook is in %s\n", path)
+	}
+	// Only offered where the user can answer. Declining is not a failed setup.
+	if atTerminal() && !modelSpec.Installed(modelDir()) {
+		fmt.Println()
+		offerModel(false)
 	}
 	return code
 }

@@ -59,6 +59,13 @@ func TestMemoryQuery_SessionIsolation(t *testing.T) {
 	}
 }
 
+// noModel is a daemon whose user has not downloaded the model.
+type noModel struct{}
+
+func (noModel) Embed(context.Context, string) ([]float32, error) {
+	return nil, embedding.ErrNoModel
+}
+
 // countingProvider fails the test if Embed is ever called.
 type countingProvider struct{ t *testing.T }
 
@@ -150,7 +157,7 @@ func TestMemoryQuery_FindsBySharedWords(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write error = %v", err)
 	}
-	reader := New(s, countingProvider{t})
+	reader := New(s, noModel{})
 	out, err := reader.handleMemoryQuery(context.Background(), MemoryQueryInput{
 		SessionID: "sess-1", Query: "how do I build a release?",
 	})

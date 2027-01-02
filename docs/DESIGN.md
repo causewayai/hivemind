@@ -28,7 +28,8 @@ Task 8 of `docs/plans/2026-09-04-local-daemon.md` originally implemented hybrid 
 
 **Fix applied:** `Store.Query` now discards vector candidates whose L2 distance exceeds `defaultMaxDistance` (currently `1.0`, an unexported constant in `internal/store/memory.go`) before structured filters run. This makes a tag match insufficient on its own — the candidate must also be semantically close.
 
-**Open item:** `1.0` is tuned against `HashProvider`'s output spread ([-1,1) per dimension), not any real embedding model's distance scale. When a real provider (OpenAI-compatible endpoint, etc. — see plan's "After this plan" section) is plugged in, this threshold will need recalibration, and likely should become configurable rather than a hardcoded constant.
+**Superseded:** search now uses a local model, with its own cutoff (see
+[Local embedding model](#local-embedding-model)). At the time, `1.0` was tuned against `HashProvider`'s output spread ([-1,1) per dimension), not any real embedding model's distance scale. When a real provider (OpenAI-compatible endpoint, etc. — see plan's "After this plan" section) is plugged in, this threshold will need recalibration, and likely should become configurable rather than a hardcoded constant.
 
 **Downstream consequence for test fixtures (discovered in Task 10):** because `HashProvider` is explicitly non-semantic, two unrelated strings hash to essentially uncorrelated vectors — so a fixture that writes content like `"A's secret"` and later queries `"secret"`, expecting the write to come back, will usually fail the distance cutoff purely by hash-noise coincidence, with no bearing on the behavior actually under test (session/scope isolation, not semantic recall). The fix used in `internal/mcpserver/query_test.go` is to pin fixtures to an explicit precomputed embedding (via `MemoryWriteInput.Embedding` / `CreateMemoryInput.Embedding`) matching the query's embedding, so semantic distance is trivially satisfied and the test isolates the structural behavior it's named for. Any later test exercising `memory_query`/`Store.Query` for non-semantic purposes should follow the same pattern.
 
@@ -138,8 +139,8 @@ The next issue hit on the same real-tag-push test (after the `zip` fix above): `
 The hash embedding was not semantic, so free-text queries only found
 near-identical text. `memory_query` now searches an FTS5 index (`memory_fts`)
 that triggers keep in step with `memory_entries`, filled for older rows when the
-database is opened. `memory_write` still stores vectors and `Store.Query` still
-searches them, both unused until semantic search (#20) re-indexes.
+database is opened. Semantic search has since been added beside it (see
+[Local embedding model](#local-embedding-model)).
 
 FTS5 needs the `sqlite_fts5` build tag. Once a database has the triggers, an
 older `hivemindd` without FTS5 can no longer write to it.
@@ -148,8 +149,37 @@ older `hivemindd` without FTS5 can no longer write to it.
 
 ## Local embedding model
 
-The daemon will embed text itself, in pure Go, with `all-MiniLM-L6-v2` int8
-(384 values). The model is not bundled in releases: it is downloaded only after
-the user has confirmed, never by the daemon on its own, and keyword search
-answers until it is there. The measurements, and what is not verified, are
-in [`plans/2027-01-01-embedding-model-decision.md`](plans/2027-01-01-embedding-model-decision.md).
+The daemon embeds text itself, in pure Go (`internal/localmodel`: `onnx-gomlx`
+on GoMLX's `go` backend), with `all-MiniLM-L6-v2` int8 at a pinned revision. The
+choice and its measurements are in
+[`plans/2027-01-01-embedding-model-decision.md`](plans/2027-01-01-embedding-model-decision.md).
+Input is cut at 256 tokens by hand, since `tokenizer.json` asks for 128.
+
+**Consent.** Only `hivemind model download` (which `setup` may offer) fetches the
+model, after asking, or with `--yes`. Files go to a directory named for the model
+and revision, so another revision needs another yes. The daemon only reads: it
+looks every 5 s until verified files are there. `internal/embedding` pins and
+downloads and is what the CLI imports; the runtime is apart, so the CLI does not
+carry it.
+
+**Storage.** Model vectors are in `memory_model_vectors`, keyed by entry rowid,
+with the model id and revision. It is an ordinary table searched with
+`vec_distance_L2`, so that filters apply before the limit; a `vec0` table's
+`MATCH` picks its neighbours first. Triggers drop a vector when its entry is
+deleted or its content changes. `memory_vectors` is left as it was and holds only
+what callers supply (and what earlier versions hashed).
+
+**Writes and backfill.** A write embeds its content if the model is loaded.
+Anything without a vector is embedded in the background, outside any transaction
+since there is one connection, and saved only if the entry still holds that
+content.
+
+**Ranking.** The keyword and vector rankings, each read 50 deep, are combined by
+reciprocal rank fusion (k = 60). The vector side stops at L2 distance 1.25
+(the hash provider's 1.0 would have dropped nearly every right answer). It does
+not separate right from wrong cleanly, so revisit it with real misses.
+`Store.Query` and its 1.0 cutoff are no longer used by the daemon.
+
+**Keeping vectors stable.** `make model-check` compares the real model's output
+with recorded vectors, and CI runs it on every platform. It is apart from
+`make test`, which needs no network. GoMLX updates are not merged automatically.

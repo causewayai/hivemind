@@ -18,7 +18,7 @@ import (
 const memoryUsage = `usage: hivemind memory <command> [flags]
 
   list                 newest memories first
-  search <words>       keyword search
+  search <words>       search by keyword and, with the model, meaning
   show <id>            one memory in full (a unique start of the id is enough)
   add <text>           save a user memory (--project, --tag)
   tag <id> <tag>...    add tags (--remove takes them off)

@@ -4,16 +4,18 @@ package mcpserver
 
 import (
 	"github.com/causewayai/hivemind/internal/embedding"
+	"github.com/causewayai/hivemind/internal/semantic"
 	"github.com/causewayai/hivemind/internal/store"
 )
 
 // Server holds the dependencies shared by all MCP tool handlers.
 type Server struct {
-	store    *store.Store
-	embedder embedding.Provider
+	store *store.Store
+	index semantic.Index
 }
 
-// New constructs a Server backed by the given store and embedding provider.
+// New constructs a Server backed by the given store and embedding provider,
+// which may be nil to search by keyword only.
 func New(s *store.Store, embedder embedding.Provider) *Server {
-	return &Server{store: s, embedder: embedder}
+	return &Server{store: s, index: semantic.Index{Store: s, Embedder: embedder}}
 }

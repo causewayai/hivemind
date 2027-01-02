@@ -18,6 +18,7 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Port != 8420 {
 		t.Errorf("Port = %d, want 8420", cfg.Port)
 	}
+	// The size of vectors callers supply; the local model's is embedding.Dim.
 	if cfg.EmbeddingDim != 768 {
 		t.Errorf("EmbeddingDim = %d, want 768", cfg.EmbeddingDim)
 	}

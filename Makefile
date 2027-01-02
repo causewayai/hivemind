@@ -1,4 +1,4 @@
-.PHONY: build install test run lint check vuln secrets hooks
+.PHONY: build install test model-check run lint check vuln secrets hooks
 
 # The sqlite-vec-go-bindings cgo package #includes "sqlite3ext.h", which it
 # doesn't ship itself; it relies on that header being reachable on the C
@@ -44,6 +44,12 @@ install: build
 
 test:
 	go test ./...
+
+# Runs the real embedding model, whose files must already be there (`hivemind
+# model download`). It shows that its vectors have not changed.
+export HIVEMIND_MODEL_DIR ?= $(HOME)/.hivemind/models
+model-check:
+	go test -count=1 -tags 'sqlite_fts5 modelfiles' ./internal/localmodel
 
 run: build
 	./bin/hivemindd

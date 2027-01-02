@@ -10,7 +10,8 @@ import (
 // MemoryQueryInput is the memory_query tool's input schema. Read-only; never a
 // write path.
 //
-// A non-empty Query is a keyword search, best match first.
+// A non-empty Query is a search by keyword and, with the local model, by
+// meaning, best match first.
 //
 // When Query is empty the daemon runs a structured-only lookup (no text
 // matching): results are the entries matching the
@@ -18,7 +19,7 @@ import (
 // have run X cached?" path — see the CI log ingestion design doc.
 type MemoryQueryInput struct {
 	SessionID  string   `json:"session_id,omitempty" jsonschema:"the calling harness's session identifier; without it only user-scope memories are returned"`
-	Query      string   `json:"query,omitempty" jsonschema:"free text for keyword search: matches entries sharing words with it; omit for an exact structured lookup"`
+	Query      string   `json:"query,omitempty" jsonschema:"free text to search for: matches entries sharing words with it, or close in meaning when the local model is installed; omit for an exact structured lookup"`
 	Tags       []string `json:"tags,omitempty"`
 	Source     string   `json:"source,omitempty"`
 	ExternalID string   `json:"external_id,omitempty" jsonschema:"exact ETL key match; only honored on a structured-only query (no free text)"`
@@ -31,8 +32,8 @@ type MemoryQueryOutput struct {
 	Results []*store.MemoryEntry `json:"results"`
 }
 
-func (s *Server) handleMemoryQuery(_ context.Context, in MemoryQueryInput) (*MemoryQueryOutput, error) {
-	out, err := s.query(in)
+func (s *Server) handleMemoryQuery(ctx context.Context, in MemoryQueryInput) (*MemoryQueryOutput, error) {
+	out, err := s.query(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +48,7 @@ func (s *Server) handleMemoryQuery(_ context.Context, in MemoryQueryInput) (*Mem
 	return out, nil
 }
 
-func (s *Server) query(in MemoryQueryInput) (*MemoryQueryOutput, error) {
+func (s *Server) query(ctx context.Context, in MemoryQueryInput) (*MemoryQueryOutput, error) {
 	if in.TopK <= 0 {
 		in.TopK = 10
 	}
@@ -56,7 +57,7 @@ func (s *Server) query(in MemoryQueryInput) (*MemoryQueryOutput, error) {
 		return s.structuredQuery(in)
 	}
 
-	results, err := s.store.Search(store.SearchInput{
+	results, err := s.index.Search(ctx, store.SearchInput{
 		Text: in.Query, SessionID: in.SessionID, Tags: in.Tags, Source: in.Source, TopK: in.TopK,
 		Project: in.Project,
 	})
