@@ -22,7 +22,7 @@ func TestInstallHook_LeavesWhatItDoesNotUnderstand(t *testing.T) {
 		`{"hooks":null}`, `{"hooks":[]}`, `{"hooks":{"SessionStart":{}}}`,
 	} {
 		path := write(t, content)
-		if _, err := installHook(path, "SessionStart", "", "cmd"); err == nil {
+		if err := installHook(path, "SessionStart", "", "cmd"); err == nil {
 			t.Errorf("%s: no error", content)
 		}
 		wantFile(t, path, content)
@@ -31,7 +31,7 @@ func TestInstallHook_LeavesWhatItDoesNotUnderstand(t *testing.T) {
 
 func TestInstallHook_KeepsLargeNumbers(t *testing.T) {
 	path := write(t, `{"n":12345678901234567890}`)
-	if _, err := installHook(path, "SessionStart", "", "cmd"); err != nil {
+	if err := installHook(path, "SessionStart", "", "cmd"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "12345678901234567890") {

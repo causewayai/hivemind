@@ -1,7 +1,6 @@
 // Command hivemind is the client CLI for the Hivemind Local Edition daemon.
 // It talks to a local hivemindd over MCP (loopback HTTP), starting one on
-// demand if none is running. Its `gh` command is a revalidating
-// cache in front of the GitHub CLI.
+// demand if none is running.
 package main
 
 import (
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/causewayai/hivemind/internal/ghcache"
 	"github.com/causewayai/hivemind/internal/project"
 )
 
@@ -34,10 +32,6 @@ func dispatch(args []string) int {
 	case "version", "--version", "-version":
 		fmt.Println(versionString())
 		return 0
-	case "gh":
-		return runGH(args[1:])
-	case "ci-logs": // kept for existing hooks and rules
-		return runCILogs(args[1:])
 	case "project":
 		fmt.Println(project.Detect(context.Background(), "."))
 		return 0
@@ -60,27 +54,13 @@ func dispatch(args []string) int {
 	}
 }
 
-// runCILogs accepts only run log commands. Rules that allow `hivemind ci-logs`
-// were written when it could not write, so it must not pass other commands on.
-func runCILogs(args []string) int {
-	if cmd, ok := ghcache.Classify(args); !ok || cmd.Kind != ghcache.RunLog {
-		fmt.Fprintln(os.Stderr, ciLogsUsage)
-		return 2
-	}
-	return runGH(args)
-}
-
-const ciLogsUsage = `usage: hivemind ci-logs run view <run-id> --log|--log-failed [-R owner/repo]
-for other gh commands, use hivemind gh`
-
 const usage = `usage: hivemind <command> [args]
 
 commands:
-  gh        run gh with a revalidating cache (see: hivemind gh issue view 1)
   memory    browse stored memories (hivemind memory list)
   project   print this directory's project name, used to scope memory
   model     download the model for semantic search (model download)
   setup     connect an agent harness to hivemind memory
   daemon    manage the local hivemindd (start|stop|status)
-  hook      Claude Code PreToolUse integration (claude|install|print)
+  hook      Claude Code hooks (session-start|claude)
   version   print version`

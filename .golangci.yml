@@ -61,21 +61,6 @@ linters:
             - pkg: github.com/causewayai/hivemind
               desc: "internal/store is a foundational package (embeddings are passed in as []float32) and must not depend on any other package in this module"
 
-        # Linked into both the CLI and the daemon, so stdlib-only.
-        ghcheck:
-          files:
-            - "**/internal/ghcheck/**"
-          deny:
-            - pkg: github.com/causewayai/hivemind
-              desc: "internal/ghcheck is stdlib-only and must not depend on any other package in this module"
-
-        ghcache:
-          files:
-            - "**/internal/ghcache/**"
-          deny:
-            - pkg: github.com/causewayai/hivemind
-              desc: "internal/ghcache is linked into the cgo-free CLI and must not depend on any other package in this module"
-
         project:
           files:
             - "**/internal/project/**"
@@ -116,8 +101,6 @@ linters:
           deny:
             - pkg: github.com/causewayai/hivemind/internal/store
               desc: "the hivemind client CLI must stay cgo-free: no internal/store (sqlite-vec cgo)"
-            - pkg: github.com/causewayai/hivemind/internal/cilog/retention
-              desc: "internal/cilog/retention pulls in internal/store; the CLI must not link it"
             - pkg: github.com/causewayai/hivemind/internal/memadmin
               desc: "memadmin reads the store; the CLI uses memapi"
             - pkg: github.com/causewayai/hivemind/internal/mcpserver

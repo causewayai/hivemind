@@ -31,7 +31,7 @@ trial() (
   d="$(mktemp -d "$parent/hivemind-trial.XXXXXX")"
   echo "folder: $d"
   export PATH="$d/bin:$PATH" HIVEMIND_DATA_DIR="$d/data/hivemind.db" HIVEMIND_PORT="$port" \
-    HIVEMIND_DAEMON_BIN="$d/bin/hivemindd" HIVEMIND_CI_LOG_CLEANUP=off
+    HIVEMIND_DAEMON_BIN="$d/bin/hivemindd"
 
   (cd "$repo" && go build -tags sqlite_fts5 -o "$d/bin/hivemindd" ./cmd/hivemindd &&
     go build -o "$d/bin/hivemind" ./cmd/hivemind)
