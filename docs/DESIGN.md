@@ -184,3 +184,6 @@ not separate right from wrong cleanly, so revisit it with real misses.
 **Keeping vectors stable.** `make model-check` compares the real model's output
 with recorded vectors, and CI runs it on every platform. It is apart from
 `make test`, which needs no network. GoMLX updates are not merged automatically.
+The int8 model's vectors differ between amd64 and arm64, so each has its own
+record. Both are as close to the full-precision model's (mean cosine 0.993 on the
+trial's sample memories), but a database moved between the two holds a mix.

@@ -11,15 +11,18 @@ import (
 	"flag"
 	"math"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/causewayai/hivemind/internal/embedding"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/vectors.json")
+var update = flag.Bool("update", false, "rewrite this processor type's expected vectors")
 
-const golden = "testdata/vectors.json"
+// The int8 model's vectors differ a little between processor types, equally far
+// from the full-precision model's, so each type has its own record.
+var golden = "testdata/vectors_" + runtime.GOARCH + ".json"
 
 var fixed = []string{
 	"deploys happen on tuesdays",
