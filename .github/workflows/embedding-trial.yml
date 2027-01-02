@@ -61,7 +61,9 @@ jobs:
           cd "$RUNNER_TEMP/ort"
           curl -fsSLO "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/${{ matrix.ort }}"
           case "${{ matrix.ort }}" in
-            *.zip) unzip -q "${{ matrix.ort }}" ;;
+            # Git Bash here has no unzip and its tar cannot read a zip; the
+            # tar that ships with Windows can.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "${{ matrix.ort }}" ;;
             *) tar -xzf "${{ matrix.ort }}" ;;
           esac
           root=$(cd "$RUNNER_TEMP" && (pwd -W 2>/dev/null || pwd))
