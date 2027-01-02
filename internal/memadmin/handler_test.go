@@ -18,7 +18,7 @@ func setup(t *testing.T) (*store.Store, memapi.Client) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	ts := httptest.NewServer(NewHandler(s))
+	ts := httptest.NewServer(NewHandler(s, nil))
 	t.Cleanup(ts.Close)
 	return s, memapi.Client{Base: ts.URL}
 }

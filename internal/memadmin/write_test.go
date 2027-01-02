@@ -2,9 +2,11 @@ package memadmin
 
 import (
 	"context"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
+	"github.com/causewayai/hivemind/internal/embedding"
 	"github.com/causewayai/hivemind/internal/memapi"
 	"github.com/causewayai/hivemind/internal/store"
 )
@@ -77,5 +79,32 @@ func TestPromote_ExternalIDAlreadyShared(t *testing.T) {
 	mk("user", "")
 	if _, err := c.Promote(context.Background(), mk("session", "a").ID); err == nil {
 		t.Error("promotion over an existing entry succeeded")
+	}
+}
+
+type sameMeaning struct{}
+
+func (sameMeaning) Embed(context.Context, string) ([]float32, error) {
+	v := make([]float32, embedding.Dim)
+	v[0] = 1
+	return v, nil
+}
+
+func TestAddedMemoryIsFoundByMeaning(t *testing.T) {
+	s, err := store.Open(t.TempDir()+"/test.db", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	ts := httptest.NewServer(NewHandler(s, sameMeaning{}))
+	t.Cleanup(ts.Close)
+	c := memapi.Client{Base: ts.URL}
+
+	if _, err := c.Add(context.Background(), memapi.NewEntry{Content: "releases ship on fridays"}); err != nil {
+		t.Fatal(err)
+	}
+	found, err := c.List(context.Background(), memapi.Filter{Text: "when do we publish?"})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("search = %+v, %v", found, err)
 	}
 }

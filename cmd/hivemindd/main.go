@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/causewayai/hivemind/internal/config"
 	"github.com/causewayai/hivemind/internal/embedding"
 	"github.com/causewayai/hivemind/internal/ghcheck"
+	"github.com/causewayai/hivemind/internal/localmodel"
 	"github.com/causewayai/hivemind/internal/mcpserver"
 	"github.com/causewayai/hivemind/internal/memadmin"
 	"github.com/causewayai/hivemind/internal/memapi"
@@ -40,7 +42,7 @@ func buildMCPServer(s *store.Store, embedder embedding.Provider) *mcp.Server {
 	srv := mcpserver.New(s, embedder)
 	server := mcp.NewServer(&mcp.Implementation{Name: "hivemind", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "memory_write", Description: "Write a memory entry"}, srv.HandleMemoryWrite)
-	mcp.AddTool(server, &mcp.Tool{Name: "memory_query", Description: "Find memories by keyword (try several wordings) and/or exact filters"}, srv.HandleMemoryQuery)
+	mcp.AddTool(server, &mcp.Tool{Name: "memory_query", Description: "Find memories by keyword and meaning (try several wordings) and/or exact filters"}, srv.HandleMemoryQuery)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_scopes", Description: "List memory scopes available in this edition"}, srv.HandleListScopes)
 	return server
 }
@@ -83,7 +85,17 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	}
 	defer func() { _ = s.Close() }()
 
-	embedder := embedding.NewHashProvider(cfg.EmbeddingDim)
+	embedder := localmodel.New(embedding.MiniLM, cfg.ModelsDir())
+	var background sync.WaitGroup
+	// Runs before the store is closed.
+	defer func() {
+		cancel()
+		background.Wait()
+	}()
+	if err := os.MkdirAll(cfg.RuntimeDir(), 0o755); err != nil {
+		return fmt.Errorf("runtime dir: %w", err)
+	}
+	background.Go(func() { runSemantic(ctx, s, embedder, cfg.SemanticErrorPath()) })
 	mcpSrv := buildMCPServer(s, embedder)
 	handler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return mcpSrv },
@@ -97,9 +109,6 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	if err := os.MkdirAll(cfg.RuntimeDir(), 0o755); err != nil {
-		return fmt.Errorf("runtime dir: %w", err)
-	}
 	if err := os.WriteFile(cfg.PortFilePath(), []byte(strconv.Itoa(port)), 0o644); err != nil {
 		return fmt.Errorf("write port file: %w", err)
 	}
@@ -118,7 +127,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 
 	mux := http.NewServeMux()
 	mux.Handle(ghcheck.Endpoint, ghcheck.NewHandler(ghcheck.GHToken, ghcheck.NewClient()))
-	admin := memadmin.NewHandler(s)
+	admin := memadmin.NewHandler(s, embedder)
 	mux.Handle(memapi.Path, admin)
 	mux.Handle(memapi.Path+"/", admin)
 	mux.Handle("/", handler)

@@ -1,8 +1,12 @@
 package store
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"unicode"
+
+	sqlite_vec "github.com/asg017/sqlite-vec-go-bindings/cgo"
 )
 
 // SearchInput configures a keyword search over session and user memory.
@@ -18,7 +22,24 @@ type SearchInput struct {
 	Project     string // that project's entries plus those for all projects
 	SourceType  string
 	TopK        int
+	// Vector is Text as embedded by Model. Without it the search is by keyword
+	// alone.
+	Vector []float32
+	Model  Model
 }
+
+const (
+	// modelMaxDistance is the L2 distance beyond which an entry is not a match.
+	// Both vectors have length 1. The #19 trial's 1.0 kept 1 of 24 right
+	// answers and 1.25 kept 20.
+	modelMaxDistance = 1.25
+	// fusionPool is how far down each ranking is read before they are combined.
+	fusionPool = 50
+	// fusionK damps the lead of the top ranks in reciprocal rank fusion. It is
+	// small so that the best of either ranking stays near the top: with the usual
+	// 60, anything in both outranks everything in only one.
+	fusionK = 1
+)
 
 // stopwords are too common to say anything about what a query is after.
 var stopwords = map[string]bool{
@@ -48,8 +69,9 @@ func matchExpression(text string) string {
 	return strings.Join(useful, " OR ")
 }
 
-// Search returns up to TopK entries sharing words with q.Text, best first,
-// from user scope and q.SessionID's own session scope.
+// Search returns up to TopK entries that share words with q.Text or, given
+// q.Vector, are close to it in meaning, best first, from user scope and
+// q.SessionID's own session scope.
 func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 	match := matchExpression(q.Text)
 	if match == "" {
@@ -58,29 +80,72 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 	if q.TopK <= 0 {
 		q.TopK = 10
 	}
+	depth := q.TopK
+	if q.Vector != nil {
+		depth = max(depth, fusionPool)
+	}
+	filters, filterArgs := q.filters()
 
+	args := append([]any{match}, filterArgs...)
+	ids, err := s.ids(`SELECT e.id FROM memory_fts f JOIN memory_entries e ON e.rowid = f.rowid
+		WHERE memory_fts MATCH ?`+filters+` ORDER BY f.rank, e.created_at DESC LIMIT ?`,
+		append(args, depth)...)
+	if err != nil {
+		return nil, err
+	}
+
+	if q.Vector != nil {
+		blob, err := sqlite_vec.SerializeFloat32(q.Vector)
+		if err != nil {
+			return nil, err
+		}
+		// Filtered before the limit, so that other projects and sessions cannot
+		// crowd out results.
+		args = append([]any{q.Model.ID, q.Model.Revision, blob, modelMaxDistance}, filterArgs...)
+		near, err := s.ids(`SELECT e.id FROM memory_model_vectors v JOIN memory_entries e ON e.id = v.entry_id
+			WHERE v.model = ? AND v.revision = ? AND vec_distance_L2(v.embedding, ?) <= ?`+filters+`
+			ORDER BY vec_distance_L2(v.embedding, ?), e.created_at DESC LIMIT ?`,
+			append(args, blob, depth)...)
+		if err != nil {
+			return nil, err
+		}
+		ids = fuse(ids, near)
+	}
+	ids = ids[:min(len(ids), q.TopK)]
+
+	entries := make([]*MemoryEntry, 0, len(ids))
+	for _, id := range ids {
+		entry, err := s.GetMemory(id)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// filters are the conditions on memory_entries e that every part of a search
+// applies.
+func (q SearchInput) filters() (where string, args []any) {
 	// A session entry never has an empty session_id, so "" matches none.
-	query := `SELECT e.id FROM memory_fts f JOIN memory_entries e ON e.rowid = f.rowid
-		WHERE memory_fts MATCH ?`
-	args := []any{match}
 	if !q.AllSessions {
-		query += " AND (e.scope = 'user' OR (e.scope = 'session' AND e.session_id = ?))"
+		where += " AND (e.scope = 'user' OR (e.scope = 'session' AND e.session_id = ?))"
 		args = append(args, q.SessionID)
 	}
 	if q.Scope != "" {
-		query += " AND e.scope = ?"
+		where += " AND e.scope = ?"
 		args = append(args, q.Scope)
 	}
 	if q.Source != "" {
-		query += " AND e.source = ?"
+		where += " AND e.source = ?"
 		args = append(args, q.Source)
 	}
 	if q.SourceType != "" {
-		query += " AND e.source_type = ?"
+		where += " AND e.source_type = ?"
 		args = append(args, q.SourceType)
 	}
 	if q.Project != "" {
-		query += " AND " + projectClause
+		where += " AND " + projectClause
 		args = append(args, q.Project)
 	}
 	if len(q.Tags) > 0 {
@@ -89,12 +154,15 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 			placeholders[i] = "?"
 			args = append(args, tag)
 		}
-		query += " AND EXISTS (SELECT 1 FROM memory_tags t WHERE t.memory_id = e.id AND t.tag IN (" +
+		where += " AND EXISTS (SELECT 1 FROM memory_tags t WHERE t.memory_id = e.id AND t.tag IN (" +
 			joinPlaceholders(placeholders) + "))"
 	}
-	query += " ORDER BY f.rank, e.created_at DESC LIMIT ?"
-	args = append(args, q.TopK)
+	return where, args
+}
 
+// ids runs a query selecting one text column, and closes it before returning:
+// there is only one connection.
+func (s *Store) ids(query string, args ...any) ([]string, error) {
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -109,17 +177,23 @@ func (s *Store) Search(q SearchInput) ([]*MemoryEntry, error) {
 		}
 		ids = append(ids, id)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	return ids, rows.Err()
+}
 
-	entries := make([]*MemoryEntry, 0, len(ids))
-	for _, id := range ids {
-		entry, err := s.GetMemory(id)
-		if err != nil {
-			return nil, err
+// fuse combines rankings by reciprocal rank fusion: an entry scores for each
+// ranking it is in, more the higher it is there. Ties keep the earlier
+// ranking's first.
+func fuse(rankings ...[]string) []string {
+	score := map[string]float64{}
+	var ids []string
+	for _, ranking := range rankings {
+		for rank, id := range ranking {
+			if _, seen := score[id]; !seen {
+				ids = append(ids, id)
+			}
+			score[id] += 1 / float64(fusionK+rank+1)
 		}
-		entries = append(entries, entry)
 	}
-	return entries, nil
+	slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(score[b], score[a]) })
+	return ids
 }

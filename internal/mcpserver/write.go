@@ -20,7 +20,7 @@ type MemoryWriteInput struct {
 	Content    string    `json:"content" jsonschema:"the memory content to store"`
 	Source     string    `json:"source" jsonschema:"identifier of the writer (harness name, or ETL source like github-actions)"`
 	Tags       []string  `json:"tags,omitempty" jsonschema:"optional labels for filtering"`
-	Embedding  []float32 `json:"embedding,omitempty" jsonschema:"optional precomputed embedding; if omitted the daemon generates one"`
+	Embedding  []float32 `json:"embedding,omitempty" jsonschema:"optional precomputed embedding; stored but not used for search, as the daemon embeds content itself"`
 	Scope      string    `json:"scope,omitempty" jsonschema:"session (default) or user"`
 	SourceType string    `json:"source_type,omitempty" jsonschema:"harness (default) or etl"`
 	ExternalID string    `json:"external_id,omitempty" jsonschema:"optional ETL key; when set the write is an idempotent upsert on (source, external_id, scope)"`
@@ -55,15 +55,6 @@ func (s *Server) handleMemoryWrite(ctx context.Context, in MemoryWriteInput) (*M
 		return nil, fmt.Errorf("session_id is required when scope is session")
 	}
 
-	embVec := in.Embedding
-	if embVec == nil {
-		var err error
-		embVec, err = s.embedder.Embed(ctx, in.Content)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	entry, err := s.store.CreateMemory(store.CreateMemoryInput{
 		Content:    in.Content,
 		Scope:      scope,
@@ -73,10 +64,12 @@ func (s *Server) handleMemoryWrite(ctx context.Context, in MemoryWriteInput) (*M
 		ExternalID: in.ExternalID,
 		Project:    in.Project,
 		Tags:       in.Tags,
-		Embedding:  embVec,
+		// Kept, but not searched: it cannot be compared with the local model's.
+		Embedding: in.Embedding,
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.index.Add(ctx, entry)
 	return &MemoryWriteOutput{ID: entry.ID}, nil
 }

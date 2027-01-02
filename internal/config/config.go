@@ -13,8 +13,10 @@ import (
 
 // Config holds the daemon's runtime settings.
 type Config struct {
-	DataDir      string
-	Port         int
+	DataDir string
+	Port    int
+	// EmbeddingDim is the size of the precomputed vectors that callers may
+	// supply. It does not set the local model's, which is embedding.Dim.
 	EmbeddingDim int
 
 	CILogDir            string
@@ -32,6 +34,14 @@ func (c *Config) PortFilePath() string { return filepath.Join(c.RuntimeDir(), "d
 
 // PIDFilePath is where the daemon records its process ID.
 func (c *Config) PIDFilePath() string { return filepath.Join(c.RuntimeDir(), "daemon.pid") }
+
+// SemanticErrorPath is where the daemon records why semantic search is failing.
+func (c *Config) SemanticErrorPath() string {
+	return filepath.Join(c.RuntimeDir(), "semantic.error")
+}
+
+// ModelsDir holds downloaded embedding models.
+func (c *Config) ModelsDir() string { return filepath.Join(c.RuntimeDir(), "models") }
 
 // GHCacheDir holds saved `hivemind gh` answers.
 func (c *Config) GHCacheDir() string { return filepath.Join(c.RuntimeDir(), "gh-cache") }

@@ -25,6 +25,12 @@ func runtimeDir() string {
 	return filepath.Join(home, ".hivemind")
 }
 
+func modelsDir() string { return filepath.Join(runtimeDir(), "models") }
+
+func semanticErrorPath() string {
+	return filepath.Join(runtimeDir(), "semantic.error")
+}
+
 func portFilePath() string { return filepath.Join(runtimeDir(), "daemon.port") }
 func pidFilePath() string  { return filepath.Join(runtimeDir(), "daemon.pid") }
 

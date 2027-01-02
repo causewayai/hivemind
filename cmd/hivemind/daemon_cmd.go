@@ -28,13 +28,22 @@ func runDaemonCmd(args []string) int {
 		fmt.Printf("hivemindd running on 127.0.0.1:%d\n", port)
 		return 0
 	case "status":
+		code := 1
+		var failing string
 		if daemonRunning(ctx) {
+			failing = semanticFailing()
 			port, _ := readDaemonPort()
 			fmt.Printf("running (127.0.0.1:%d)\n", port)
-			return 0
+			code = 0
+		} else {
+			fmt.Println("not running")
 		}
-		fmt.Println("not running")
-		return 1
+		if off := semanticOff(); off != "" {
+			fmt.Println(off)
+		} else if failing != "" {
+			fmt.Println(failing)
+		}
+		return code
 	case "stop":
 		return stopDaemon()
 	default:

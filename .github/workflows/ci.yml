@@ -60,6 +60,17 @@ jobs:
         run: make build
         shell: bash
 
+      # Stored vectors must stay comparable with new ones, on every platform and
+      # across GoMLX upgrades. This is the one step that downloads the model.
+      - name: Model vectors
+        env:
+          HIVEMIND_DATA_DIR: ${{ runner.temp }}/hivemind/hivemind.db
+          HIVEMIND_MODEL_DIR: ${{ runner.temp }}/hivemind/models
+        run: |
+          go run ./cmd/hivemind model download --yes
+          make model-check
+        shell: bash
+
   # Checks that need only one platform. They are steps of one job to share its
   # checkout and setup.
   checks:
@@ -86,9 +97,10 @@ jobs:
         run: make secrets
 
   # Merges a Dependabot pull request for minor or patch Go updates, once every
-  # job above has passed. Majors, updates to Actions and the SQLite libraries
-  # wait for a person: those libraries hold users' data, and their versions below
-  # 1.0 can change anything in what Dependabot calls a minor update.
+  # job above has passed. Majors, updates to Actions, and the SQLite and GoMLX
+  # libraries wait for a person: they hold users' data and make its vectors, and
+  # their versions below 1.0 can change anything in what Dependabot calls a minor
+  # update.
   automerge:
     needs: [test, checks]
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
@@ -105,6 +117,7 @@ jobs:
         if: >-
           steps.meta.outputs.package-ecosystem == 'go_modules' &&
           !contains(steps.meta.outputs.dependency-names, 'sqlite') &&
+          !contains(steps.meta.outputs.dependency-names, 'gomlx') &&
           (steps.meta.outputs.update-type == 'version-update:semver-minor' ||
           steps.meta.outputs.update-type == 'version-update:semver-patch')
         # Only the commit that was tested.

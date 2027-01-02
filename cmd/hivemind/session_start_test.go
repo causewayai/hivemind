@@ -47,7 +47,7 @@ func TestHookSessionStart_ShowsOnlyThisProjectsNotes(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 
 	// One server answering both MCP, for the dial, and the memory API.
-	port := serveTestDaemon(t, testMCPServer(s, embedding.NewHashProvider(8)), memadmin.NewHandler(s))
+	port := serveTestDaemon(t, testMCPServer(s, embedding.NewHashProvider(8)), memadmin.NewHandler(s, nil))
 	if err := os.WriteFile(portFilePath(), []byte(strconv.Itoa(port)), 0o644); err != nil {
 		t.Fatal(err)
 	}

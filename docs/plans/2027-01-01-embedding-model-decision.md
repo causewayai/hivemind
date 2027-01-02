@@ -1,5 +1,8 @@
 # Local embedding model: built in, or Ollama? (issue #19)
 
+**Built in #20.** The trial code and its workflow, which this document names,
+have since been removed; they are in the history of the #19 change.
+
 ## Decision
 
 **Built into `hivemindd` by default.** Ollama is not required, and stays a
@@ -38,7 +41,7 @@ on arm64 and amd64 with the same test results.
 
 **For #20:** this `tokenizer.json` asks for truncation and padding to 128
 tokens. The trial's tokenizer (`go-huggingface` v0.4.58) ignores both, and
-[`bert.go`](../../trial/embedding/bert/bert.go) makes the 256-token cut itself.
+`bert.go` makes the 256-token cut itself.
 A library that follows the file would cut long memories at 128 unless that is
 overridden.
 
@@ -62,7 +65,7 @@ alternative; see [what it would take](#what-onnx-runtime-would-take).
 **These are not the recorded misses.** Issue #18 had no recorded misses (no
 comments, and nothing in the repository), so the trial used 24 memory and
 paraphrased query pairs and 10 queries that nothing answers, **written for this
-trial** in [`trial/embedding/eval/pairs.go`](../../trial/embedding/eval/pairs.go)
+trial** in `trial/embedding/eval/pairs.go`
 before any model ran on them. The sample is small, written by the agent that ran
 the trial, and heavy on rewording. Use it to compare, not to predict how often a
 real search succeeds. Run it again on real misses when #18 has them.
@@ -201,7 +204,7 @@ without adding anything to Hivemind. But it is a second program to install and
 keep running (708 MB for the macOS app on this machine), and a model to pull.
 Built in, the user only has to confirm one download. As an add-on it is about
 60 lines
-([`trial/embedding/ollama`](../../trial/embedding/ollama/ollama.go)). Nothing
+(`trial/embedding/ollama`). Nothing
 here says whether to offer it; that can wait until someone wants a larger model.
 
 ## Not verified
@@ -216,4 +219,4 @@ here says whether to offer it; that can wait until someone wants a larger model.
 
 ## Running the trial again
 
-See [`trial/embedding/README.md`](../../trial/embedding/README.md).
+See `trial/embedding/README.md`.

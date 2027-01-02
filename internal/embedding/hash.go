@@ -5,10 +5,8 @@ import (
 	"hash/fnv"
 )
 
-// HashProvider is a deterministic, non-semantic stand-in for a real
-// embedding model. It exists so the daemon is runnable and testable
-// end-to-end without any external model configured. It must be swapped
-// for a real provider before semantic search results are meaningful.
+// HashProvider is a deterministic, non-semantic stand-in for a real embedding
+// model, for tests. Search does not use it.
 type HashProvider struct {
 	dim int
 }

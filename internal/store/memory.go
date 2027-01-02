@@ -183,8 +183,8 @@ func (s *Store) GetMemoryByExternalID(source, externalID, scope string) (*Memory
 	return s.GetMemory(id)
 }
 
-// DeleteMemory removes an entry, its tags, and its embedding row, all within
-// one transaction. Safe to call for an unknown id (no-op). Tags are deleted
+// DeleteMemory removes an entry, its tags, and its vectors (a trigger removes
+// the model's), all within one transaction. Safe to call for an unknown id (no-op). Tags are deleted
 // explicitly rather than left to ON DELETE CASCADE because foreign-key
 // enforcement is not enabled on the connection pool; the embedding row lives
 // in a sqlite-vec virtual table that no foreign key could cascade to anyway.

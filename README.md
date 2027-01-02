@@ -39,10 +39,12 @@ Some of this is still being built: see the
 
 ## Requirements
 
-- Go 1.26.12 or later. An older Go downloads it on its own, unless
+- Go 1.27 or later. An older Go downloads it on its own, unless
   `GOTOOLCHAIN=local` is set
 - A C compiler (the SQLite and vector-search dependencies use cgo — on
   macOS, the Xcode Command Line Tools; on Linux, `gcc` or `clang`)
+- For [semantic search](#search), which is optional: a 23 MB model download, and
+  about 120 MB more memory in the daemon
 
 ## Install
 
@@ -144,8 +146,8 @@ All configuration is via environment variables; there is no config file.
 | Variable | Default | Description |
 |---|---|---|
 | `HIVEMIND_PORT` | `8420` | TCP port to listen on (loopback only); `0` picks a free port |
-| `HIVEMIND_DATA_DIR` | `~/.hivemind/hivemind.db` | SQLite database file. Its parent directory also holds the daemon's `daemon.port` / `daemon.pid` files and the `gh-cache` directory |
-| `HIVEMIND_EMBEDDING_DIM` | `768` | Dimensionality of stored embeddings — see [Search](#search) |
+| `HIVEMIND_DATA_DIR` | `~/.hivemind/hivemind.db` | SQLite database file. Its parent directory also holds the daemon's `daemon.port` / `daemon.pid` files and the `gh-cache` and `models` directories |
+| `HIVEMIND_EMBEDDING_DIM` | `768` | Size of the `embedding` vectors a caller may supply to `memory_write`. It does not set the local model's, which is always 384 — see [Search](#search) |
 | `HIVEMIND_CI_LOG_DIR` | `<data dir>/ci-logs` | Directory of logs saved by older `ci-logs` versions, which the cleanup still prunes. The CLI no longer uses it |
 | `HIVEMIND_CI_LOG_MAX_AGE` | `720h` | Answers in `gh-cache` (and old CI logs) saved longer ago than this are pruned by the hourly cleanup |
 | `HIVEMIND_CI_LOG_MAX_SIZE` | `524288000` | Soft cap (bytes) on saved output, applied to `gh-cache` and `ci-logs` separately; oldest pruned first |
@@ -162,6 +164,31 @@ HIVEMIND_PORT=9000 HIVEMIND_DATA_DIR=/tmp/hivemind-test.db ./bin/hivemindd
 Stop the daemon with `Ctrl-C`, `kill` its process, or `hivemind daemon stop`.
 `hivemind daemon status` reports whether one is running and on which port.
 
+## Semantic search
+
+Keyword search works out of the box. To also find memories by meaning, download
+the model once:
+
+```bash
+hivemind model download
+```
+
+It shows the model (`all-MiniLM-L6-v2`, int8), where it comes from
+(huggingface.co), its size (23 MB) and licence (Apache-2.0), and asks before
+downloading. Each file is checked against a pinned SHA-256 and saved under
+`models` in the data directory. With no terminal to ask at, nothing is
+downloaded unless you pass `--yes`.
+
+If it cannot load or run the model, `hivemind daemon status` says why. The
+daemon never downloads the model, and the release archives do not contain
+it. A running daemon loads it within a few seconds of its arrival and embeds the
+memories already stored, in the background. No account or key is needed, and
+text is embedded on your machine. A later release that uses another model or
+revision will ask again.
+
+The CLI and the daemon must agree on `HIVEMIND_DATA_DIR`. If the daemon runs as a
+service with its own, set the same one when downloading.
+
 ## Connecting a harness
 
 ### Claude Code
@@ -176,6 +203,8 @@ and adds a `SessionStart` hook to `settings.json`. It only changes its own
 entries, so it is safe to run again; `settings.json` keys may be reordered.
 Before changing either file it saves the original beside it as
 `<file>.hivemind-<date>-<time>.bak` and prints a `diff` command to compare them.
+Run at a terminal, it then offers to download the
+[semantic search](#semantic-search) model, if you do not have it.
 
 The hook starts the daemon if needed and lists up to 10 of this project's
 `user` memories (and global ones), newest first. Imported records such as CI
@@ -324,7 +353,7 @@ other harnesses, see
 ### Managing the daemon
 
 ```bash
-hivemind daemon status   # running? which port?
+hivemind daemon status   # running? which port? is semantic search off or failing?
 hivemind daemon start    # start it (also happens automatically on first use)
 hivemind daemon stop     # stop the running daemon
 ```
@@ -338,7 +367,7 @@ the daemon does.
 
 ```bash
 hivemind memory list --project .          # this repository's memories and global ones
-hivemind memory search release build      # keyword search
+hivemind memory search release build      # see Search
 hivemind memory show 271b53c5             # a unique start of the id is enough
 hivemind memory add "deploys go out on Friday" --project . --tag release
 hivemind memory tag 271b53c5 ci           # --remove takes the tag off
@@ -367,7 +396,7 @@ a harness cannot promote a memory to a broader scope after the fact (see
 | `content` | yes | The freeform text to remember |
 | `source` | yes | An identifier for the writer (harness name, or an ETL source like `"github-actions"`) |
 | `tags` | no | Labels for later filtering |
-| `embedding` | no | A precomputed embedding vector. Stored, but not used by search yet (see [Search](#search)) |
+| `embedding` | no | A precomputed embedding of `HIVEMIND_EMBEDDING_DIM` values. Stored, but not used by search: it cannot be compared with the local model's vectors (see [Search](#search)) |
 | `scope` | no | `"session"` (default) or `"user"` |
 | `source_type` | no | `"harness"` (default) or `"etl"` |
 | `project` | no | Repository the memory is about, as printed by `hivemind project` (for example `github.com/owner/repo`). Omit it for memories that apply everywhere |
@@ -394,8 +423,9 @@ Example call (as a `tools/call` JSON-RPC request body):
 
 ### `memory_query`
 
-Searches memory by keyword, best match first, combined with optional
-tag/source filters. Returns your own session's matching entries **and**
+Searches memory by keyword and, with the model, by meaning (see
+[Search](#search)), best match first, combined with optional tag/source
+filters. Returns your own session's matching entries **and**
 matching `user`-scope entries shared across all local harnesses — never
 another session's entries (see [Scopes](#scopes-and-isolation)).
 
@@ -407,7 +437,7 @@ have X cached?" path.
 | Field | Required | Description |
 |---|---|---|
 | `session_id` | no | Your harness session's identifier; without it only `user`-scope memories are returned |
-| `query` | no | Free text; matches entries sharing words with it; omit for an exact structured lookup |
+| `query` | no | Free text; matches entries sharing words with it or, with the model, close in meaning; omit for an exact structured lookup |
 | `tags` | no | Only return entries with at least one of these tags |
 | `source` | no | Only return entries written by this source |
 | `external_id` | no | Exact match on the ETL key; only honored when `query` is omitted |
@@ -471,13 +501,23 @@ should not be there.
 
 ## Search
 
-`memory_query` with a `query` is a keyword search (SQLite FTS5). It matches
-any word of the query and simple word endings (`build` finds `builds`), and
-ranks the closest matches first.
+A search (`memory_query` with a `query`, or `hivemind memory search`) always
+matches words, with SQLite FTS5: any word of the query, and simple word endings
+(`build` finds `builds`).
 
-It does **not** match meaning: a memory that shares no words with the query is
-not found. Try several wordings, or use tags. Semantic search with a local model
-is planned ([#20](https://github.com/causewayai/hivemind/issues/20)).
+With the [model](#semantic-search) downloaded it also matches meaning, so that
+"when do we publish new versions?" can find "releases ship on fridays". The two
+rankings are combined (reciprocal rank fusion), and both apply the same session,
+scope, project, tag and source filters.
+
+Without the model, or if embedding fails, results are by keyword only: try
+several wordings, or use tags.
+
+Matching by meaning is approximate. It can miss a memory, and can return one
+that is not relevant. In a small trial, 20 of 24 reworded queries were within
+the distance cutoff of their memory, and 2 of 10 queries that nothing answered
+still returned one. See the
+[decision document](docs/plans/2027-01-01-embedding-model-decision.md).
 
 ## Data and backups
 
@@ -499,6 +539,7 @@ rm ~/.hivemind/hivemind.db ~/.hivemind/hivemind.db-wal ~/.hivemind/hivemind.db-s
 make test   # run the test suite
 make lint   # go vet + golangci-lint (naming, architecture, correctness checks)
 make check  # lint + test
+make model-check  # the real model's vectors are unchanged (needs `hivemind model download`)
 make vuln   # known vulnerabilities (govulncheck)
 ```
 
@@ -530,7 +571,10 @@ for the implementation plan this daemon was built from.
 This is an early Local Edition MVP. Known gaps, in rough order of impact:
 
 - **No UI** — memory is managed from the CLI (see [Managing memory](#managing-memory)).
-- **No semantic search** — see [Search](#search) above.
+- **Semantic search is basic** — the model is small, mainly trained on English,
+  and reads only the first 256 tokens of a memory. Keyword search covers the
+  whole text. Embedding in pure Go takes tens of milliseconds for a short memory
+  and about a quarter of a second for a long one (Apple M2).
 - **Not a fully static binary** — despite being one file, `hivemindd`
   still dynamically links the host's libc (a consequence of the cgo-based
   SQLite/vector-search dependencies). A Linux build isn't guaranteed to run
