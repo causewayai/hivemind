@@ -3,20 +3,27 @@
 ## Decision
 
 **Built into `hivemindd` by default.** Ollama is not required, and stays a
-possible optional add-on.
+possible optional add-on. The model runs inside the daemon, but its files are
+not bundled in the release archives: they are downloaded only after the user has
+agreed.
 
 | | |
 |---|---|
 | Model | `all-MiniLM-L6-v2`, int8 weights (Apache-2.0) |
 | Vector size | **384** (`HIVEMIND_EMBEDDING_DIM` is 768 today, so #20 must re-index) |
 | Runtime | Pure Go: `onnx-gomlx` on GoMLX's `go` backend (Apache-2.0). No shared library |
-| How it reaches the user | **Downloaded** by the daemon on first use (23 MB), at a fixed revision and checked against a SHA-256. No account or key. Keyword search answers until it is there |
+| How it reaches the user | Downloaded (23 MB) only after the user has been told which model is being fetched and has confirmed, at a fixed revision and checked against a SHA-256. No account or key |
 | Input | cut at 256 tokens (the model card's limit), mean pooled, normalised to length 1 |
 
-The download is this trial's recommendation and has not been built. It means the
-daemon contacts huggingface.co without being asked, which the team should agree
-to before #20 does it. Bundling instead would add about 18 MB to every release
-archive (the model and tokenizer compressed).
+The team's answer on #19: do not bake the model in, and do not download it
+without the user's knowledge. So:
+
+- The user is told which model is being fetched, and confirms, before anything
+  is downloaded.
+- The daemon never downloads it on its own.
+- Keyword search answers until the model is there.
+
+None of this has been built. How the user is asked is not decided here.
 
 Files, from `sentence-transformers/all-MiniLM-L6-v2` at revision
 `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`:
@@ -185,8 +192,9 @@ Homebrew formula or the Scoop manifest. `go.mod` moves to Go 1.27, which
 
 Quality is the same (the same MiniLM gives the same ranks), and it is fast
 without adding anything to Hivemind. But it is a second program to install and
-keep running (708 MB for the macOS app on this machine), and a model to pull, so
-semantic search would not work on install. As an add-on it is about 60 lines
+keep running (708 MB for the macOS app on this machine), and a model to pull.
+Built in, the user only has to confirm one download. As an add-on it is about
+60 lines
 ([`trial/embedding/ollama`](../../trial/embedding/ollama/ollama.go)). Nothing
 here says whether to offer it; that can wait until someone wants a larger model.
 
@@ -194,7 +202,7 @@ here says whether to offer it; that can wait until someone wants a larger model.
 
 - Anything on Windows beyond compiling; real Intel Mac or real amd64 hardware.
 - Cold start with a cold disk cache.
-- Downloading, checking and loading the model from within the daemon (not built).
+- Asking the user, then downloading, checking and loading the model (not built).
 - Concurrent embedding, and memory over days rather than 1000 embeds.
 - `release.yml`, Homebrew and Scoop changes; code signing of a downloaded library.
 - llama.cpp was not tried: ONNX Runtime stood for the cgo runtimes.
