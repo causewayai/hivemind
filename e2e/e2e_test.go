@@ -126,7 +126,6 @@ func newMachine(t *testing.T) *machine {
 		"HIVEMIND_DATA_DIR="+filepath.Join(root, "data", "hivemind.db"),
 		"HIVEMIND_DAEMON_BIN="+filepath.Join(m.bin, exe("hivemindd")),
 		"HIVEMIND_PORT="+strconv.Itoa(port),
-		"HIVEMIND_CI_LOG_CLEANUP=off",
 	)
 	t.Cleanup(func() { m.hivemind(root, "", "daemon", "stop") })
 	return m

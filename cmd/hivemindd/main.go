@@ -16,10 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/causewayai/hivemind/internal/cilog/retention"
 	"github.com/causewayai/hivemind/internal/config"
 	"github.com/causewayai/hivemind/internal/embedding"
-	"github.com/causewayai/hivemind/internal/ghcheck"
 	"github.com/causewayai/hivemind/internal/localmodel"
 	"github.com/causewayai/hivemind/internal/mcpserver"
 	"github.com/causewayai/hivemind/internal/memadmin"
@@ -118,15 +116,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		_ = os.Remove(cfg.PIDFilePath())
 	}()
 
-	if cfg.CILogCleanupEnabled {
-		go retention.RunTicker(ctx, s, retention.TickerConfig{
-			Dir: cfg.CILogDir, GHCacheDir: cfg.GHCacheDir(),
-			MaxAge: cfg.CILogMaxAge, MaxSize: cfg.CILogMaxSize, Interval: time.Hour,
-		})
-	}
-
 	mux := http.NewServeMux()
-	mux.Handle(ghcheck.Endpoint, ghcheck.NewHandler(ghcheck.GHToken, ghcheck.NewClient()))
 	admin := memadmin.NewHandler(s, embedder)
 	mux.Handle(memapi.Path, admin)
 	mux.Handle(memapi.Path+"/", admin)

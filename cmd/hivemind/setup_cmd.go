@@ -14,7 +14,8 @@ import (
 
 const setupUsage = `usage: hivemind setup claude
 connects Claude Code to hivemind: registers the MCP server for your user,
-adds memory rules to CLAUDE.md and a session start hook to settings.json. At a
+adds memory rules to CLAUDE.md and a session start hook to settings.json, and
+removes the PreToolUse hook that earlier releases installed there. At a
 terminal it also offers to download the model for semantic search. Safe to run again. CLAUDE_CONFIG_DIR is
 honored, as Claude Code honors it.`
 

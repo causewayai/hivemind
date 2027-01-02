@@ -1,75 +1,30 @@
 package main
 
 import (
-	"flag"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
+	"slices"
 )
 
+// hookCommand is the PreToolUse hook that earlier releases installed.
 const hookCommand = "hivemind hook claude"
 
-func hookSettingsSnippet() string {
-	return `{
-  "hooks": {
-    "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "hivemind hook claude" } ] }
-    ]
-  }
-}`
-}
-
-func defaultClaudeSettingsPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "settings.json")
-}
-
-func runHookInstall(args []string) int {
-	fs := flag.NewFlagSet("hook install", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	path := fs.String("settings", defaultClaudeSettingsPath(), "path to Claude Code settings.json")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if *path == "" {
-		fmt.Fprintln(os.Stderr, "hivemind: cannot locate ~/.claude/settings.json; pass --settings")
-		return 1
-	}
-
-	added, err := installHook(*path, "PreToolUse", "Bash", hookCommand)
-	switch {
-	case err != nil:
-		fmt.Fprintf(os.Stderr, "hivemind: %v\n", err)
-		return 1
-	case added:
-		fmt.Printf("installed hivemind PreToolUse hook into %s\n", *path)
-	default:
-		fmt.Printf("hivemind hook already present in %s\n", *path)
-	}
-	return 0
-}
-
 // installHook adds a command hook for event to the settings file at path, unless
-// one with that command is there. It reports whether it changed the file.
-func installHook(path, event, matcher, command string) (bool, error) {
+// one with that command is there.
+func installHook(path, event, matcher, command string) error {
 	root, err := readConfig(path)
 	if err != nil {
-		return false, err
+		return err
 	}
 	hooks, err := member[map[string]any](root, "hooks")
 	if err != nil {
-		return false, fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	existing, err := member[[]any](hooks, event)
 	if err != nil {
-		return false, fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	if hookInstalled(root, event, command) {
-		return false, nil
+		return nil
 	}
 	if hooks == nil {
 		hooks = map[string]any{}
@@ -82,7 +37,7 @@ func installHook(path, event, matcher, command string) (bool, error) {
 		entry["matcher"] = matcher
 	}
 	hooks[event] = append(existing, entry)
-	return true, writeConfig(path, root)
+	return writeConfig(path, root)
 }
 
 func hookInstalled(root map[string]any, event, command string) bool {
@@ -99,4 +54,45 @@ func hookInstalled(root map[string]any, event, command string) bool {
 		}
 	}
 	return false
+}
+
+// removeHook deletes the command hooks for event that run command from the
+// settings file at path, along with any matcher group, event or hooks object
+// that this leaves empty. It writes only if there was such a hook.
+func removeHook(path, event, command string) error {
+	root, err := readConfig(path)
+	if err != nil {
+		return err
+	}
+	if !hookInstalled(root, event, command) {
+		return nil
+	}
+	// hookInstalled found one, so these are what they look like.
+	hooks := root["hooks"].(map[string]any)
+	var kept []any
+	for _, e := range hooks[event].([]any) {
+		group, _ := e.(map[string]any)
+		hs, _ := group["hooks"].([]any)
+		n := len(hs)
+		hs = slices.DeleteFunc(hs, func(h any) bool {
+			hm, _ := h.(map[string]any)
+			return hm["command"] == command
+		})
+		if len(hs) < n {
+			if len(hs) == 0 {
+				continue
+			}
+			group["hooks"] = hs
+		}
+		kept = append(kept, e)
+	}
+	if len(kept) > 0 {
+		hooks[event] = kept
+	} else {
+		delete(hooks, event)
+	}
+	if len(hooks) == 0 {
+		delete(root, "hooks")
+	}
+	return writeConfig(path, root)
 }

@@ -14,8 +14,8 @@ type harness struct {
 	register func(context.Context) error
 	// rules is the user-level instructions file, or "" to print the rules.
 	rules string
-	// hook installs the session-start hook and returns its file. Nil if the
-	// harness has none.
+	// hook brings the harness's hooks up to date and returns their file. Nil if
+	// the harness has none.
 	hook func() (string, error)
 }
 
@@ -35,8 +35,11 @@ func claudeHarness() (harness, error) {
 		register: registerMCP,
 		rules:    filepath.Join(dir, "CLAUDE.md"),
 		hook: func() (string, error) {
-			_, err := installHook(settings, "SessionStart", "", sessionStartCommand)
-			return settings, err
+			// Removal first, so the first backup is of the file as it was.
+			if err := removeHook(settings, "PreToolUse", hookCommand); err != nil {
+				return settings, err
+			}
+			return settings, installHook(settings, "SessionStart", "", sessionStartCommand)
 		},
 	}, nil
 }
