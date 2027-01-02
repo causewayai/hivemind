@@ -56,6 +56,22 @@ func load(spec models.Spec, prefix string) (embedding.Provider, error) {
 	return nil, fmt.Errorf("unknown provider %q", *provider)
 }
 
+// specFor is how to run the model called name. Ollama may serve any model, but
+// the in-process runtimes only run those in the models package.
+func specFor(provider, name string) (models.Spec, error) {
+	// An Ollama name such as "nomic-embed-text" takes the prefixes of the model
+	// it is. One that matches none is given MiniLM's: no prefixes.
+	for _, s := range models.All {
+		if s.Name == name || provider == "ollama" && strings.HasPrefix(s.Name, strings.TrimSuffix(name, ":latest")+"-v") {
+			return s, nil
+		}
+	}
+	if provider == "ollama" {
+		return models.MiniLM, nil
+	}
+	return models.Spec{}, fmt.Errorf("unknown model %q", name)
+}
+
 func run(ctx context.Context) error {
 	if *provider == "keyword" {
 		tmp, err := os.MkdirTemp("", "keyword")
@@ -70,12 +86,9 @@ func run(ctx context.Context) error {
 		return emit(map[string]any{"ranks": r.Ranks, "top1": r.Top1, "top3": r.Top3, "mrr": r.MRR})
 	}
 
-	// An Ollama name such as "all-minilm" takes the prefixes of the model it is.
-	spec := models.MiniLM
-	for _, s := range models.All {
-		if s.Name == *model || strings.HasPrefix(s.Name, strings.TrimSuffix(*model, ":latest")+"-v") {
-			spec = s
-		}
+	spec, err := specFor(*provider, *model)
+	if err != nil {
+		return err
 	}
 	queryPrefix, docPrefix := spec.QueryPrefix, spec.DocPrefix
 	if !*prefixes {

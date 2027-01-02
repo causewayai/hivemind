@@ -36,6 +36,12 @@ Files, from `sentence-transformers/all-MiniLM-L6-v2` at revision
 The file named for arm64 is byte for byte the `avx512` one, and pure Go ran it
 on arm64 and amd64 with the same test results.
 
+**For #20:** this `tokenizer.json` asks for truncation and padding to 128
+tokens. The trial's tokenizer (`go-huggingface` v0.4.58) ignores both, and
+[`bert.go`](../../trial/embedding/bert/bert.go) makes the 256-token cut itself.
+A library that follows the file would cut long memories at 128 unless that is
+overridden.
+
 ## What it costs
 
 - `hivemindd` grows by 26–42 MB (12–14 MB compressed).
